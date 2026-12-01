@@ -19,6 +19,8 @@ Start by reading the relevant existing module before changing behavior. Keep edi
 
 - Treat `whitson_pvt_sdk/_generated/**` and `whitson_pvt_sdk/v2/models/__init__.py` as generated output.
 - Regenerate only when a live local API is available at `http://localhost:4000`; use `just generate v2` or `just generate-all`, which fetch `http://localhost:4000/external/{version}/docs/openapi.json`.
+- Without a live API, pass a saved spec: `uv run python scripts/generate_sdk.py v2 --openapi path/to/openapi.json`.
+- Schemas reachable from any response get `extra="ignore"` even when the spec sets `additionalProperties: false`, so additive server changes do not break installed clients; request-only schemas keep `extra="forbid"`.
 - The repo-specific generator lives in `scripts/sdk_generator/`. It runs `ruff check --fix --select I,F401` and `ruff format` on rendered endpoint/resource files, so generated files should not require a second formatting pass.
 - Put hand-maintained shared models in `whitson_pvt_sdk/shared/models.py`; avoid hand-editing generated files unless intentionally patching generated output when the API spec is unavailable.
 - Authentication is excluded from generated resources via `EXCLUDED_RESOURCES`; keep auth as transport infrastructure, not as `client.authentication`.
