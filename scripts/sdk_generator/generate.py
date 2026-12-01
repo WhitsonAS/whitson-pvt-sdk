@@ -15,7 +15,12 @@ from datamodel_code_generator.parser import LiteralType
 
 from sdk_generator.config import GENERATED_DIR, SUPPORTED_VERSIONS
 from sdk_generator.models import Endpoint
-from sdk_generator.openapi import load_openapi, parse_endpoints
+from sdk_generator.openapi import (
+    SCHEMA_REF_PREFIX,
+    load_openapi,
+    parse_endpoints,
+    response_schema_names,
+)
 from sdk_generator.render import format_python, render_resources
 
 LIST_TYPE_ALIAS_RE = re.compile(
@@ -128,10 +133,23 @@ def generate_model_file(
         use_title_as_name=True,
         formatters=[Formatter.RUFF_CHECK, Formatter.RUFF_FORMAT],
         disable_timestamp=True,
+        extra_template_data=response_extra_fields(spec),
     )
     array_root_model_names = find_array_root_model_names(spec)
     generate(json.dumps(strip_schema_titles(spec)), config=config)
     restore_list_root_models(target, array_root_model_names)
+
+
+def response_extra_fields(spec: dict[str, Any]) -> defaultdict[str, dict[str, Any]]:
+    schemas = spec.get("components", {}).get("schemas", {})
+    return defaultdict(
+        dict,
+        {
+            f"{SCHEMA_REF_PREFIX}{name}": {"extra_fields": "ignore"}
+            for name in response_schema_names(spec)
+            if schemas[name].get("additionalProperties") is False
+        },
+    )
 
 
 def find_array_root_model_names(spec: dict[str, Any]) -> set[str]:

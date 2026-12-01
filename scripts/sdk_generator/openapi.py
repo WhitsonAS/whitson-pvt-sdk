@@ -90,6 +90,30 @@ def rename_schema_ref(ref: str, renames: dict[str, str]) -> str:
     return f"{SCHEMA_REF_PREFIX}{name}"
 
 
+def response_schema_names(spec: JsonObject) -> set[str]:
+    schemas = spec.get("components", {}).get("schemas", {})
+    names: set[str] = set()
+    pending: list[Any] = [
+        operation.get("responses")
+        for path_item in spec.get("paths", {}).values()
+        for method, operation in path_item.items()
+        if method in HTTP_METHODS
+    ]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, list):
+            pending.extend(value)
+        elif isinstance(value, dict):
+            ref = value.get("$ref")
+            if isinstance(ref, str) and ref.startswith(SCHEMA_REF_PREFIX):
+                name = ref.removeprefix(SCHEMA_REF_PREFIX)
+                if name not in names:
+                    names.add(name)
+                    pending.append(schemas[name])
+            pending.extend(value.values())
+    return names
+
+
 def parse_endpoints(version: str, spec: dict[str, Any]) -> list[Endpoint]:
     endpoints: list[Endpoint] = []
     for raw_path, path_item in spec.get("paths", {}).items():

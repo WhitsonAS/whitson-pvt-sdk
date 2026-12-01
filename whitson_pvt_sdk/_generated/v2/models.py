@@ -535,7 +535,7 @@ DiagnosticEntityType = TypeAliasType(
 
 class DiagnosticModel(BaseModel):
     model_config = ConfigDict(
-        extra="forbid",
+        extra="ignore",
     )
     code: DiagnosticCode
     consequence: str | None = None
@@ -548,7 +548,7 @@ class DiagnosticModel(BaseModel):
 
 class DuplicateImportSessionConflictResponseModel(BaseModel):
     model_config = ConfigDict(
-        extra="forbid",
+        extra="ignore",
     )
     import_session_id: int
     message: str
@@ -1211,7 +1211,7 @@ class ImportCollisionModel(BaseModel):
 
 class ImportCommitRecordResultModel(BaseModel):
     model_config = ConfigDict(
-        extra="forbid",
+        extra="ignore",
     )
     action: ImportRecordAction
     committed_entity_id: int | None = None
@@ -1230,7 +1230,7 @@ class ImportCommitRequestModel(BaseModel):
 
 class ImportCommitResultModel(BaseModel):
     model_config = ConfigDict(
-        extra="forbid",
+        extra="ignore",
     )
     import_session_id: int
     records: Annotated[
@@ -1279,7 +1279,7 @@ ImportRecordAction = TypeAliasType(
 
 class ImportRecordContextModel(BaseModel):
     model_config = ConfigDict(
-        extra="forbid",
+        extra="ignore",
     )
     resolved: ImportRecordResolvedContextModel | None = None
     """
@@ -1293,14 +1293,14 @@ class ImportRecordContextModel(BaseModel):
 
 class ImportRecordListModel(BaseModel):
     model_config = ConfigDict(
-        extra="forbid",
+        extra="ignore",
     )
     records: Annotated[list[ImportRecordModel] | None, Field(validate_default=True)] = []
 
 
 class ImportRecordModel(BaseModel):
     model_config = ConfigDict(
-        extra="forbid",
+        extra="ignore",
     )
     action: ImportRecordAction
     committed_entity_id: int | None = None
@@ -1336,7 +1336,7 @@ class ImportRecordResolutionModel(BaseModel):
 
 class ImportRecordResolvedContextModel(BaseModel):
     model_config = ConfigDict(
-        extra="forbid",
+        extra="ignore",
     )
     region_id: int | None = None
     report_id: int | None = None
@@ -1372,7 +1372,7 @@ ImportRecordStatus = TypeAliasType(
 
 class ImportRecordSuppliedContextModel(BaseModel):
     model_config = ConfigDict(
-        extra="forbid",
+        extra="ignore",
     )
     region_id: int | None = None
     report_id: int | None = None
@@ -1387,7 +1387,7 @@ ImportReviewStatus = TypeAliasType(
 
 class ImportSessionConflictResponseModel(BaseModel):
     model_config = ConfigDict(
-        extra="forbid",
+        extra="ignore",
     )
     message: str
     status: Literal["Conflict"] = "Conflict"
@@ -1408,7 +1408,7 @@ class ImportSessionCreateOptionsModel(BaseModel):
 
 class ImportSessionModel(BaseModel):
     model_config = ConfigDict(
-        extra="forbid",
+        extra="ignore",
     )
     archive_cloud_filename: str | None = None
     archive_content_sha256: str | None = None
@@ -1428,7 +1428,7 @@ class ImportSessionModel(BaseModel):
 
 class ImportSessionOptionsModel(BaseModel):
     model_config = ConfigDict(
-        extra="forbid",
+        extra="ignore",
     )
     allow_rafs: bool | None = True
     allow_whitson_payload: bool | None = True
@@ -1458,7 +1458,7 @@ ImportSessionStatus = TypeAliasType(
 
 class ImportSessionSummaryModel(BaseModel):
     model_config = ConfigDict(
-        extra="forbid",
+        extra="ignore",
     )
     diagnostics: Annotated[list[DiagnosticModel] | None, Field(validate_default=True)] = []
     records_by_entity_type: dict[str, int] | None = {}
@@ -2019,7 +2019,7 @@ class SingleRecordImportRequestModel(BaseModel):
 
 class SingleRecordImportResponseModel(BaseModel):
     model_config = ConfigDict(
-        extra="forbid",
+        extra="ignore",
     )
     auto_commit_requested: bool | None = False
     auto_commit_scope: Literal["appended_record_only"] | None = None
