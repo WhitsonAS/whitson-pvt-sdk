@@ -13,14 +13,9 @@ from datamodel_code_generator.enums import DataModelType
 from datamodel_code_generator.format import Formatter
 from datamodel_code_generator.parser import LiteralType
 
-from sdk_generator.config import GENERATED_DIR, SUPPORTED_VERSIONS
+from sdk_generator.config import GENERATED_DIR, HTTP_METHODS, SUPPORTED_VERSIONS
 from sdk_generator.models import Endpoint
-from sdk_generator.openapi import (
-    SCHEMA_REF_PREFIX,
-    load_openapi,
-    parse_endpoints,
-    response_schema_names,
-)
+from sdk_generator.openapi import SCHEMA_REF_PREFIX, load_openapi, parse_endpoints
 from sdk_generator.render import format_python, render_resources
 
 LIST_TYPE_ALIAS_RE = re.compile(
@@ -142,12 +137,29 @@ def generate_model_file(
 
 def response_extra_fields(spec: dict[str, Any]) -> defaultdict[str, dict[str, Any]]:
     schemas = spec.get("components", {}).get("schemas", {})
+    reached: set[str] = set()
+    pending: list[Any] = [
+        operation.get("responses")
+        for path_item in spec.get("paths", {}).values()
+        for method, operation in path_item.items()
+        if method in HTTP_METHODS
+    ]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, list):
+            pending.extend(value)
+        elif isinstance(value, dict):
+            ref = value.get("$ref")
+            if isinstance(ref, str) and ref.startswith(SCHEMA_REF_PREFIX) and ref not in reached:
+                reached.add(ref)
+                pending.append(schemas[ref.removeprefix(SCHEMA_REF_PREFIX)])
+            pending.extend(value.values())
     return defaultdict(
         dict,
         {
-            f"{SCHEMA_REF_PREFIX}{name}": {"extra_fields": "ignore"}
-            for name in response_schema_names(spec)
-            if schemas[name].get("additionalProperties") is False
+            ref: {"extra_fields": "ignore"}
+            for ref in reached
+            if schemas[ref.removeprefix(SCHEMA_REF_PREFIX)].get("additionalProperties") is False
         },
     )
 
