@@ -49,7 +49,7 @@ class CCEExperimentModel(BaseModel):
     relative_oil_volume_unit: RelativeOilVolumeBasis | None = "Vo/Vsat (%)"
     relative_total_volume_unit: RelativeTotalVolumeUnitType | None = "Vtot/Vsat"
     saturation_pressure_type: SaturationPressureType | None = None
-    single_phase_density_unit: LiquidDensityUnit | None = "g/cm3"
+    single_phase_density_unit: DensityUnit | None = "g/cm3"
     stages: list[CCEStageModel]
     temperature: float
     temperature_unit: TemperatureUnit
@@ -69,20 +69,20 @@ class CVDExperimentModel(BaseModel):
     cumulative_moles_removed_unit: AmountUnit | None = "%"
     final_stage_oil_composition: CompositionModel | None = None
     final_stage_oil_density: float | None = None
-    final_stage_oil_density_unit: LiquidDensityUnit | None = None
+    final_stage_oil_density_unit: DensityUnit | None = None
     final_stage_oil_mw: float | None = None
-    gas_density_unit: GasDensityUnit | None = "g/cm3"
+    gas_density_unit: DensityUnit | None = "g/cm3"
     gas_viscosity_unit: ViscosityUnit | None = "cP"
     incremental_moles_removed_unit: AmountUnit | None = "%"
     liberated_gas_compositions: LiberatedGasCompositionsModel | None = None
     name: str
-    oil_density_unit: LiquidDensityUnit | None = "g/cm3"
+    oil_density_unit: DensityUnit | None = "g/cm3"
     pressure_unit: PressureUnit | None = "bara"
     relative_oil_volume_unit: AmountUnit | None = "%"
     saturation_pressure_type: SaturationPressureType
     stages: list[CVDStageModel]
     stock_tank_oil_density: float | None = None
-    stock_tank_oil_density_unit: LiquidDensityUnit | None = None
+    stock_tank_oil_density_unit: DensityUnit | None = None
     temperature: float
     temperature_unit: TemperatureUnit
     type: Literal["CVD"]
@@ -225,7 +225,7 @@ class CreateSampleModel(BaseModel):
     bottom_perforation_depth: float | None = None
     bottom_perforation_depth_unit: HeightUnit | None = None
     drained_water_density: float | None = None
-    drained_water_density_unit: LiquidDensityUnit | None = None
+    drained_water_density_unit: DensityUnit | None = None
     drawdown_pressure: float | None = None
     drawdown_pressure_unit: PressureUnit | None = None
     experiments: list[Experiments] | None = None
@@ -236,7 +236,7 @@ class CreateSampleModel(BaseModel):
     flashed_oil_contamination: float | None = None
     flashed_oil_contamination_unit: MudContaminationUnit | None = None
     flashed_oil_density: float | None = None
-    flashed_oil_density_unit: LiquidDensityUnit | None = None
+    flashed_oil_density_unit: DensityUnit | None = None
     flashed_oil_mw: float | None = None
     flashed_oil_temperature: float | None = None
     flashed_oil_temperature_unit: TemperatureUnit | None = None
@@ -256,7 +256,7 @@ class CreateSampleModel(BaseModel):
     note: str | None = None
     obm_composition: CompositionModel | None = None
     obm_density: float | None = None
-    obm_density_unit: LiquidDensityUnit | None = None
+    obm_density_unit: DensityUnit | None = None
     obm_mw: float | None = None
     pressure_at_lab: float | None = None
     pressure_at_lab_unit: PressureUnit | None = None
@@ -273,7 +273,7 @@ class CreateSampleModel(BaseModel):
     recombined_fluid_gor_unit: GorUnit | None = None
     recombined_fluid_mw: float | None = None
     reservoir_density: float | None = None
-    reservoir_density_unit: LiquidDensityUnit | None = None
+    reservoir_density_unit: DensityUnit | None = None
     reservoir_pressure: float | None = None
     reservoir_pressure_unit: PressureUnit | None = None
     reservoir_temperature: float | None = None
@@ -285,7 +285,7 @@ class CreateSampleModel(BaseModel):
     sep_gor_unit: GorUnit | None = None
     sep_oil_composition: CompositionModel | None = None
     sep_oil_density: float | None = None
-    sep_oil_density_unit: LiquidDensityUnit | None = None
+    sep_oil_density_unit: DensityUnit | None = None
     sep_oil_mw: float | None = None
     sep_pressure: float | None = None
     sep_pressure_unit: PressureUnit | None = None
@@ -298,7 +298,7 @@ class CreateSampleModel(BaseModel):
     ssf_flashed_oil_contamination: float | None = None
     ssf_flashed_oil_contamination_unit: MudContaminationUnit | None = None
     ssf_flashed_oil_density: float | None = None
-    ssf_flashed_oil_density_unit: LiquidDensityUnit | None = None
+    ssf_flashed_oil_density_unit: DensityUnit | None = None
     ssf_flashed_oil_mw: float | None = None
     ssf_flashed_oil_temperature: float | None = None
     ssf_flashed_oil_temperature_unit: TemperatureUnit | None = None
@@ -356,7 +356,7 @@ class CreateWellSampleModel(BaseModel):
     bottom_perforation_depth: float | None = None
     bottom_perforation_depth_unit: HeightUnit | None = None
     drained_water_density: float | None = None
-    drained_water_density_unit: LiquidDensityUnit | None = None
+    drained_water_density_unit: DensityUnit | None = None
     drawdown_pressure: float | None = None
     drawdown_pressure_unit: PressureUnit | None = None
     experiments: list[Experiments] | None = None
@@ -367,7 +367,7 @@ class CreateWellSampleModel(BaseModel):
     flashed_oil_contamination: float | None = None
     flashed_oil_contamination_unit: MudContaminationUnit | None = None
     flashed_oil_density: float | None = None
-    flashed_oil_density_unit: LiquidDensityUnit | None = None
+    flashed_oil_density_unit: DensityUnit | None = None
     flashed_oil_mw: float | None = None
     flashed_oil_temperature: float | None = None
     flashed_oil_temperature_unit: TemperatureUnit | None = None
@@ -387,7 +387,7 @@ class CreateWellSampleModel(BaseModel):
     note: str | None = None
     obm_composition: CompositionModel | None = None
     obm_density: float | None = None
-    obm_density_unit: LiquidDensityUnit | None = None
+    obm_density_unit: DensityUnit | None = None
     obm_mw: float | None = None
     pressure_at_lab: float | None = None
     pressure_at_lab_unit: PressureUnit | None = None
@@ -404,7 +404,7 @@ class CreateWellSampleModel(BaseModel):
     recombined_fluid_gor_unit: GorUnit | None = None
     recombined_fluid_mw: float | None = None
     reservoir_density: float | None = None
-    reservoir_density_unit: LiquidDensityUnit | None = None
+    reservoir_density_unit: DensityUnit | None = None
     reservoir_pressure: float | None = None
     reservoir_pressure_unit: PressureUnit | None = None
     reservoir_temperature: float | None = None
@@ -416,7 +416,7 @@ class CreateWellSampleModel(BaseModel):
     sep_gor_unit: GorUnit | None = None
     sep_oil_composition: CompositionModel | None = None
     sep_oil_density: float | None = None
-    sep_oil_density_unit: LiquidDensityUnit | None = None
+    sep_oil_density_unit: DensityUnit | None = None
     sep_oil_mw: float | None = None
     sep_pressure: float | None = None
     sep_pressure_unit: PressureUnit | None = None
@@ -429,7 +429,7 @@ class CreateWellSampleModel(BaseModel):
     ssf_flashed_oil_contamination: float | None = None
     ssf_flashed_oil_contamination_unit: MudContaminationUnit | None = None
     ssf_flashed_oil_density: float | None = None
-    ssf_flashed_oil_density_unit: LiquidDensityUnit | None = None
+    ssf_flashed_oil_density_unit: DensityUnit | None = None
     ssf_flashed_oil_mw: float | None = None
     ssf_flashed_oil_temperature: float | None = None
     ssf_flashed_oil_temperature_unit: TemperatureUnit | None = None
@@ -466,18 +466,18 @@ class CreateWellSampleModel(BaseModel):
 
 class DLEExperimentModel(BaseModel):
     average_residual_oil_density: float | None = None
-    average_residual_oil_density_unit: LiquidDensityUnit | None = None
+    average_residual_oil_density_unit: DensityUnit | None = None
     average_residual_oil_mw: float | None = None
     dle_experiment_type: DLEExperimentType
     evolved_gas_composition: CompositionModel | None = None
     evolved_gas_specific_gravity: float | None = None
-    gas_density_unit: GasDensityUnit | None = "g/cm3"
+    gas_density_unit: DensityUnit | None = "g/cm3"
     gas_viscosity_unit: ViscosityUnit | None = "cP"
     gor_unit: StocktankGorUnit | None = "Sm3/Sm3"
     liberated_gas_compositions: LiberatedGasCompositionsModel | None = None
     liberated_gas_unit: GorUnit | None = "Sm3/Sm3"
     name: str
-    oil_density_unit: LiquidDensityUnit | None = "g/cm3"
+    oil_density_unit: DensityUnit | None = "g/cm3"
     oil_fvf_unit: FvfUnit | None = "m3/Sm3"
     pressure_unit: PressureUnit | None = "bara"
     residual_oil_composition: CompositionModel | None = None
@@ -504,6 +504,46 @@ class DLEStageModel(BaseModel):
     oil_density: float | None = None
     oil_fvf: float | None = None
     pressure: float
+
+
+DensityUnit = TypeAliasType("DensityUnit", Literal["g/cm3", "kg/m3", "lbm/bbl", "lbm/ft3"])
+
+
+DiagnosticCode = TypeAliasType(
+    "DiagnosticCode",
+    Literal[
+        "session_warning",
+        "session_error",
+        "record_warning",
+        "record_error",
+        "partial_acquisition_condition",
+        "rafs_unsupported_type",
+        "rafs_unavailable",
+        "native_payload_invalid",
+        "osdu_record_invalid",
+        "nonstandard_component_codes",
+        "liberated_gas_unaligned",
+        "compositional_analysis_not_imported",
+    ],
+)
+
+
+DiagnosticEntityType = TypeAliasType(
+    "DiagnosticEntityType", Literal["report", "well", "sample", "experiment", "composition", "file"]
+)
+
+
+class DiagnosticModel(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    code: DiagnosticCode
+    consequence: str | None = None
+    detail: str | None = None
+    entity_type: DiagnosticEntityType | None = None
+    message: str
+    record_id: int | None = None
+    severity: Literal["warning", "error"]
 
 
 class DuplicateImportSessionConflictResponseModel(BaseModel):
@@ -584,6 +624,21 @@ ExternalCalculationResultModelExternalFlashCalculationResultModel = TypeAliasTyp
     "ExternalCalculationResultModelExternalFlashCalculationResultModel",
     Annotated[
         CalculationSuccessResultModel | CalculationErrorResultModel, Field(discriminator="status")
+    ],
+)
+
+
+class ExternalCalculationSuccessResultModelExternalGasLiftMixingCalculationResultModel(BaseModel):
+    result: GasLiftMixingCalculationResultModel
+    status: Literal["success"]
+
+
+ExternalCalculationResultModelExternalGasLiftMixingCalculationResultModel = TypeAliasType(
+    "ExternalCalculationResultModelExternalGasLiftMixingCalculationResultModel",
+    Annotated[
+        ExternalCalculationSuccessResultModelExternalGasLiftMixingCalculationResultModel
+        | CalculationErrorResultModel,
+        Field(discriminator="status"),
     ],
 )
 
@@ -760,15 +815,74 @@ class GammaModelModel(BaseModel):
     shape: float
 
 
-GasDensityUnit = TypeAliasType(
-    "GasDensityUnit", Literal["SG", "kg/m3", "g/cm3", "lbm/bbl", "lbm/ft3"]
-)
-
-
 GasExpansionFactorUnit = TypeAliasType("GasExpansionFactorUnit", Literal["Sm3/m3", "scf/bbl"])
 
 
 GasFvfUnit = TypeAliasType("GasFvfUnit", Literal["m3/Sm3", "bbl/scf"])
+
+
+class GasLiftMixingCalculationInputModel(BaseModel):
+    gas_lift_composition: Annotated[list[CalculationCompositionEntryModel], Field(min_length=1)]
+    gas_lift_rate: Annotated[float, Field(ge=0.0)]
+    """
+    Gas lift injection rate at standard conditions, on the same time basis as oil_rate.
+    """
+    oil_rate: Annotated[float, Field(gt=0.0)]
+    """
+    Oil rate at the last stage of surface_process, on the same time basis as gas_lift_rate.
+    """
+    producing_gor: Annotated[float, Field(gt=0.0)]
+    """
+    GOR measured downstream of the gas lift injection point, including gas lift gas, on the recombination_type basis.
+    """
+    reference_composition: Annotated[list[CalculationCompositionEntryModel], Field(min_length=1)]
+    """
+    Composition GOR-recombined to the wellstream GOR.
+    """
+
+
+class GasLiftMixingCalculationRequestModel(BaseModel):
+    fluid_model_id: int
+    gas_lift_rate_unit: VolumeUnit
+    gor_unit: GorUnit
+    inputs: Annotated[
+        list[GasLiftMixingCalculationInputModel], Field(max_length=1000, min_length=1)
+    ]
+    """
+    Rows succeed or fail independently.
+    """
+    oil_rate_unit: VolumeUnit
+    recombination_type: RecombinationType
+    remove_mud_components: bool | None = False
+    surface_process: SurfaceProcessInputModel
+
+
+class GasLiftMixingCalculationResponseModel(BaseModel):
+    results: list[ExternalCalculationResultModelExternalGasLiftMixingCalculationResultModel]
+
+
+class GasLiftMixingCalculationResultModel(BaseModel):
+    component_names: list[str]
+    gas_lift_mole_fraction: float
+    """
+    Moles of gas lift gas per mole of mixed wellstream.
+    """
+    mixed_composition: list[CalculationCompositionEntryModel]
+    mixed_mass_fractions: list[float]
+    mixed_mole_fractions: list[float]
+    """
+    Wellstream mixed with gas lift gas, as produced to surface.
+    """
+    wellstream_composition: list[CalculationCompositionEntryModel]
+    wellstream_gor: float
+    """
+    Wellstream GOR in gor_unit, on the recombination_type basis.
+    """
+    wellstream_mass_fractions: list[float]
+    wellstream_mole_fractions: list[float]
+    """
+    Wellstream entering the well, without gas lift gas.
+    """
 
 
 class GetBlackOilTableModel(BaseModel):
@@ -859,7 +973,7 @@ class GetSampleModel(BaseModel):
     bottom_perforation_depth: float | None = None
     bottom_perforation_depth_unit: HeightUnit | None = None
     drained_water_density: float | None = None
-    drained_water_density_unit: LiquidDensityUnit | None = None
+    drained_water_density_unit: DensityUnit | None = None
     drawdown_pressure: float | None = None
     drawdown_pressure_unit: PressureUnit | None = None
     experiments: list[Experiments] | None = None
@@ -870,7 +984,7 @@ class GetSampleModel(BaseModel):
     flashed_oil_contamination: float | None = None
     flashed_oil_contamination_unit: MudContaminationUnit | None = None
     flashed_oil_density: float | None = None
-    flashed_oil_density_unit: LiquidDensityUnit | None = None
+    flashed_oil_density_unit: DensityUnit | None = None
     flashed_oil_mw: float | None = None
     flashed_oil_temperature: float | None = None
     flashed_oil_temperature_unit: TemperatureUnit | None = None
@@ -890,7 +1004,7 @@ class GetSampleModel(BaseModel):
     note: str | None = None
     obm_composition: CompositionModel | None = None
     obm_density: float | None = None
-    obm_density_unit: LiquidDensityUnit | None = None
+    obm_density_unit: DensityUnit | None = None
     obm_mw: float | None = None
     pressure_at_lab: float | None = None
     pressure_at_lab_unit: PressureUnit | None = None
@@ -907,7 +1021,7 @@ class GetSampleModel(BaseModel):
     recombined_fluid_gor_unit: GorUnit | None = None
     recombined_fluid_mw: float | None = None
     reservoir_density: float | None = None
-    reservoir_density_unit: LiquidDensityUnit | None = None
+    reservoir_density_unit: DensityUnit | None = None
     reservoir_pressure: float | None = None
     reservoir_pressure_unit: PressureUnit | None = None
     reservoir_temperature: float | None = None
@@ -919,7 +1033,7 @@ class GetSampleModel(BaseModel):
     sep_gor_unit: GorUnit | None = None
     sep_oil_composition: CompositionModel | None = None
     sep_oil_density: float | None = None
-    sep_oil_density_unit: LiquidDensityUnit | None = None
+    sep_oil_density_unit: DensityUnit | None = None
     sep_oil_mw: float | None = None
     sep_pressure: float | None = None
     sep_pressure_unit: PressureUnit | None = None
@@ -932,7 +1046,7 @@ class GetSampleModel(BaseModel):
     ssf_flashed_oil_contamination: float | None = None
     ssf_flashed_oil_contamination_unit: MudContaminationUnit | None = None
     ssf_flashed_oil_density: float | None = None
-    ssf_flashed_oil_density_unit: LiquidDensityUnit | None = None
+    ssf_flashed_oil_density_unit: DensityUnit | None = None
     ssf_flashed_oil_mw: float | None = None
     ssf_flashed_oil_temperature: float | None = None
     ssf_flashed_oil_temperature_unit: TemperatureUnit | None = None
@@ -1101,7 +1215,7 @@ class ImportCommitRecordResultModel(BaseModel):
     )
     action: ImportRecordAction
     committed_entity_id: int | None = None
-    entity_type: ImportEntityType
+    entity_type: DiagnosticEntityType
     errors: list[str] | None = []
     import_record_id: int
     status: ImportRecordStatus
@@ -1134,23 +1248,6 @@ ImportContextResolution = TypeAliasType(
         "natural_key",
         "unresolved",
     ],
-)
-
-
-class ImportDiagnosticModel(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid",
-    )
-    code: str
-    detail: str | None = None
-    entity_type: ImportEntityType | None = None
-    message: str
-    record_id: int | None = None
-    severity: Literal["warning", "error"]
-
-
-ImportEntityType = TypeAliasType(
-    "ImportEntityType", Literal["report", "well", "sample", "experiment", "composition", "file"]
 )
 
 
@@ -1212,7 +1309,7 @@ class ImportRecordModel(BaseModel):
     Native target context: supplied hints and importer-resolved IDs.
     """
     depends_on_record_ids: list[int] | None = []
-    entity_type: ImportEntityType
+    entity_type: DiagnosticEntityType
     errors: list[str] | None = []
     id: int | None = None
     import_session_id: int | None = None
@@ -1315,7 +1412,7 @@ class ImportSessionModel(BaseModel):
     )
     archive_cloud_filename: str | None = None
     archive_content_sha256: str | None = None
-    created_at: AwareDatetime | None = None
+    created_at: UtcDatetime | None = None
     created_by: str | None = None
     id: int
     managed_by: ImportSessionOrigin | None = "internal"
@@ -1363,7 +1460,7 @@ class ImportSessionSummaryModel(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    diagnostics: Annotated[list[ImportDiagnosticModel] | None, Field(validate_default=True)] = []
+    diagnostics: Annotated[list[DiagnosticModel] | None, Field(validate_default=True)] = []
     records_by_entity_type: dict[str, int] | None = {}
     records_by_status: dict[str, int] | None = {}
     total_records: int | None = 0
@@ -1417,19 +1514,14 @@ class LiberatedGasStageModel(BaseModel):
     stage_number: int
 
 
-LiquidDensityUnit = TypeAliasType(
-    "LiquidDensityUnit", Literal["g/cm3", "kg/m3", "lbm/bbl", "lbm/ft3"]
-)
-
-
 class MSSExperimentModel(BaseModel):
-    gas_density_unit: GasDensityUnit | None = "g/cm3"
+    gas_density_unit: DensityUnit | None = "g/cm3"
     gas_viscosity_unit: ViscosityUnit | None = "cP"
     gor_unit: StocktankGorUnit | None = "Sm3/Sm3"
     liberated_gas_compositions: LiberatedGasCompositionsModel | None = None
     liberated_gas_unit: GorUnit | None = "Sm3/Sm3"
     name: str
-    oil_density_unit: LiquidDensityUnit | None = "g/cm3"
+    oil_density_unit: DensityUnit | None = "g/cm3"
     oil_fvf_unit: FvfUnit | None = "m3/Sm3"
     pressure_unit: PressureUnit | None = "bara"
     saturation_pressure_type: SaturationPressureType | None = None
@@ -1437,7 +1529,7 @@ class MSSExperimentModel(BaseModel):
     stages: list[MSSStageModel]
     stock_tank_oil_composition: CompositionModel | None = None
     stock_tank_oil_density: float | None = None
-    stock_tank_oil_density_unit: LiquidDensityUnit | None = None
+    stock_tank_oil_density_unit: DensityUnit | None = None
     stock_tank_oil_molecular_weight: float | None = None
     temperature_unit: TemperatureUnit | None = "C"
     type: Literal["MSS"]
@@ -1493,7 +1585,7 @@ MultiContactDirection = TypeAliasType(
 
 
 class MultiContactExperimentModel(BaseModel):
-    density_unit: LiquidDensityUnit | None = "g/cm3"
+    density_unit: DensityUnit | None = "g/cm3"
     direction: MultiContactDirection
     equilibrium_volume_unit: LabVolumeUnit | None = "cm3"
     fvf_gas_unit: GasFvfUnit | None = "m3/Sm3"
@@ -1552,7 +1644,7 @@ class MultiContactStageModel(BaseModel):
     relative_moles_injected: float | None = None
     relative_oil_volume_unit: RelativeOilVolumeBasis | None = "Vo/Vsat (%)"
     relative_volume_injected: float | None = None
-    single_phase_density_unit: LiquidDensityUnit | None = "g/cm3"
+    single_phase_density_unit: DensityUnit | None = "g/cm3"
     single_phase_viscosity_unit: ViscosityUnit | None = "cP"
     upper_phase_composition: CompositionModel | None = None
     viscosity_gas: float | None = None
@@ -1957,7 +2049,7 @@ class SlimtubeExperimentModel(BaseModel):
     reported_minimum_miscibility_pressure: float | None = None
     reported_minimum_miscibility_pressure_unit: PressureUnit | None = None
     stages: list[SlimtubeStageModel]
-    stock_tank_oil_density_unit: LiquidDensityUnit | None = "g/cm3"
+    stock_tank_oil_density_unit: DensityUnit | None = "g/cm3"
     target_injection_pressure_unit: PressureUnit | None = "bara"
     target_temperature: float | None = None
     target_temperature_unit: TemperatureUnit | None = None
@@ -2046,7 +2138,7 @@ class SurfaceProcessStageModel(BaseModel):
 
 
 class SwellTestExperimentModel(BaseModel):
-    density_at_saturation_pressure_unit: LiquidDensityUnit | None = "g/cm3"
+    density_at_saturation_pressure_unit: DensityUnit | None = "g/cm3"
     gas_oil_ratio_unit: GorUnit | None = "Sm3/Sm3"
     injection_gas_composition: CompositionModel | None = None
     moles_injected_unit: MolesInjectedUnit | None = "inj./total %"
@@ -2078,7 +2170,7 @@ class SwellTestStageModel(BaseModel):
     relative_volume_at_saturation_pressure: float | None = None
     saturation_pressure: float
     saturation_pressure_type: SaturationPressureType | None = None
-    single_phase_density_unit: LiquidDensityUnit | None = "g/cm3"
+    single_phase_density_unit: DensityUnit | None = "g/cm3"
     single_phase_viscosity_unit: ViscosityUnit | None = "cP"
 
 
@@ -2097,7 +2189,7 @@ class TBPExperimentModel(BaseModel):
     cumulative_mass_amount_unit: AmountUnit | None = "%"
     cumulative_volume_amount_unit: AmountUnit | None = "%"
     cuts: list[TBPCutModel]
-    density_unit: LiquidDensityUnit | None = "g/cm3"
+    density_unit: DensityUnit | None = "g/cm3"
     lower_temperature_unit: TemperatureUnit | None = "C"
     mass_amount_unit: AmountUnit | None = "%"
     name: str
@@ -2132,7 +2224,7 @@ class UpdateSampleItemModel(BaseModel):
     bottom_perforation_depth: float | None = None
     bottom_perforation_depth_unit: HeightUnit | None = None
     drained_water_density: float | None = None
-    drained_water_density_unit: LiquidDensityUnit | None = None
+    drained_water_density_unit: DensityUnit | None = None
     drawdown_pressure: float | None = None
     drawdown_pressure_unit: PressureUnit | None = None
     experiments: list[Experiments] | None = None
@@ -2143,7 +2235,7 @@ class UpdateSampleItemModel(BaseModel):
     flashed_oil_contamination: float | None = None
     flashed_oil_contamination_unit: MudContaminationUnit | None = None
     flashed_oil_density: float | None = None
-    flashed_oil_density_unit: LiquidDensityUnit | None = None
+    flashed_oil_density_unit: DensityUnit | None = None
     flashed_oil_mw: float | None = None
     flashed_oil_temperature: float | None = None
     flashed_oil_temperature_unit: TemperatureUnit | None = None
@@ -2163,7 +2255,7 @@ class UpdateSampleItemModel(BaseModel):
     note: str | None = None
     obm_composition: CompositionModel | None = None
     obm_density: float | None = None
-    obm_density_unit: LiquidDensityUnit | None = None
+    obm_density_unit: DensityUnit | None = None
     obm_mw: float | None = None
     pressure_at_lab: float | None = None
     pressure_at_lab_unit: PressureUnit | None = None
@@ -2180,7 +2272,7 @@ class UpdateSampleItemModel(BaseModel):
     recombined_fluid_gor_unit: GorUnit | None = None
     recombined_fluid_mw: float | None = None
     reservoir_density: float | None = None
-    reservoir_density_unit: LiquidDensityUnit | None = None
+    reservoir_density_unit: DensityUnit | None = None
     reservoir_pressure: float | None = None
     reservoir_pressure_unit: PressureUnit | None = None
     reservoir_temperature: float | None = None
@@ -2192,7 +2284,7 @@ class UpdateSampleItemModel(BaseModel):
     sep_gor_unit: GorUnit | None = None
     sep_oil_composition: CompositionModel | None = None
     sep_oil_density: float | None = None
-    sep_oil_density_unit: LiquidDensityUnit | None = None
+    sep_oil_density_unit: DensityUnit | None = None
     sep_oil_mw: float | None = None
     sep_pressure: float | None = None
     sep_pressure_unit: PressureUnit | None = None
@@ -2205,7 +2297,7 @@ class UpdateSampleItemModel(BaseModel):
     ssf_flashed_oil_contamination: float | None = None
     ssf_flashed_oil_contamination_unit: MudContaminationUnit | None = None
     ssf_flashed_oil_density: float | None = None
-    ssf_flashed_oil_density_unit: LiquidDensityUnit | None = None
+    ssf_flashed_oil_density_unit: DensityUnit | None = None
     ssf_flashed_oil_mw: float | None = None
     ssf_flashed_oil_temperature: float | None = None
     ssf_flashed_oil_temperature_unit: TemperatureUnit | None = None
@@ -2248,7 +2340,7 @@ class UpdateSampleModel(BaseModel):
     bottom_perforation_depth: float | None = None
     bottom_perforation_depth_unit: HeightUnit | None = None
     drained_water_density: float | None = None
-    drained_water_density_unit: LiquidDensityUnit | None = None
+    drained_water_density_unit: DensityUnit | None = None
     drawdown_pressure: float | None = None
     drawdown_pressure_unit: PressureUnit | None = None
     experiments: list[Experiments] | None = None
@@ -2259,7 +2351,7 @@ class UpdateSampleModel(BaseModel):
     flashed_oil_contamination: float | None = None
     flashed_oil_contamination_unit: MudContaminationUnit | None = None
     flashed_oil_density: float | None = None
-    flashed_oil_density_unit: LiquidDensityUnit | None = None
+    flashed_oil_density_unit: DensityUnit | None = None
     flashed_oil_mw: float | None = None
     flashed_oil_temperature: float | None = None
     flashed_oil_temperature_unit: TemperatureUnit | None = None
@@ -2279,7 +2371,7 @@ class UpdateSampleModel(BaseModel):
     note: str | None = None
     obm_composition: CompositionModel | None = None
     obm_density: float | None = None
-    obm_density_unit: LiquidDensityUnit | None = None
+    obm_density_unit: DensityUnit | None = None
     obm_mw: float | None = None
     pressure_at_lab: float | None = None
     pressure_at_lab_unit: PressureUnit | None = None
@@ -2296,7 +2388,7 @@ class UpdateSampleModel(BaseModel):
     recombined_fluid_gor_unit: GorUnit | None = None
     recombined_fluid_mw: float | None = None
     reservoir_density: float | None = None
-    reservoir_density_unit: LiquidDensityUnit | None = None
+    reservoir_density_unit: DensityUnit | None = None
     reservoir_pressure: float | None = None
     reservoir_pressure_unit: PressureUnit | None = None
     reservoir_temperature: float | None = None
@@ -2308,7 +2400,7 @@ class UpdateSampleModel(BaseModel):
     sep_gor_unit: GorUnit | None = None
     sep_oil_composition: CompositionModel | None = None
     sep_oil_density: float | None = None
-    sep_oil_density_unit: LiquidDensityUnit | None = None
+    sep_oil_density_unit: DensityUnit | None = None
     sep_oil_mw: float | None = None
     sep_pressure: float | None = None
     sep_pressure_unit: PressureUnit | None = None
@@ -2321,7 +2413,7 @@ class UpdateSampleModel(BaseModel):
     ssf_flashed_oil_contamination: float | None = None
     ssf_flashed_oil_contamination_unit: MudContaminationUnit | None = None
     ssf_flashed_oil_density: float | None = None
-    ssf_flashed_oil_density_unit: LiquidDensityUnit | None = None
+    ssf_flashed_oil_density_unit: DensityUnit | None = None
     ssf_flashed_oil_mw: float | None = None
     ssf_flashed_oil_temperature: float | None = None
     ssf_flashed_oil_temperature_unit: TemperatureUnit | None = None
@@ -2391,11 +2483,15 @@ class UpdateWellsListModel(RootModel[list[UpdateWellItemModel]]):
 UtcDatetime = TypeAliasType("UtcDatetime", AwareDatetime)
 
 
+VISCODepletionType = TypeAliasType("VISCODepletionType", Literal["CCE", "DLE"])
+
+
 class VISCOExperimentModel(BaseModel):
-    gas_density_unit: LiquidDensityUnit | None = "g/cm3"
+    depletion_type: VISCODepletionType | None = "DLE"
+    gas_density_unit: DensityUnit | None = "g/cm3"
     gas_viscosity_unit: ViscosityUnit | None = "cP"
     name: str
-    oil_density_unit: LiquidDensityUnit | None = "g/cm3"
+    oil_density_unit: DensityUnit | None = "g/cm3"
     oil_viscosity_unit: ViscosityUnit | None = "cP"
     pressure_unit: PressureUnit | None = "bara"
     saturation_pressure_type: SaturationPressureType | None = None
@@ -2489,6 +2585,10 @@ ValidComponentName = TypeAliasType(
         "EC-C5",
         "Toluene",
         "C-C7",
+        "224TM-C5",
+        "2M-C7",
+        "3M-C7",
+        "4M-C7",
         "n-C8",
         "C8",
         "E-Benzene",

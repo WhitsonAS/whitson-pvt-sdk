@@ -20,6 +20,8 @@ from whitson_pvt_sdk.v2.models import (
     CreateWellModel,
     FlashCalculationRequestModel,
     FlashCalculationResponseModel,
+    GasLiftMixingCalculationRequestModel,
+    GasLiftMixingCalculationResponseModel,
     GetBlackOilTableModel,
     GetFluidModelModel,
     GetProjectModel,
@@ -432,6 +434,14 @@ class Calculations:
     def calculate_flash(self, data: FlashCalculationRequestModel) -> FlashCalculationResponseModel:
         body = self._transport.post("/calculations/flash", body=data.model_dump(exclude_unset=True))
         return FlashCalculationResponseModel.model_validate(body)
+
+    def calculate_gas_lift_mixing(
+        self, data: GasLiftMixingCalculationRequestModel
+    ) -> GasLiftMixingCalculationResponseModel:
+        body = self._transport.post(
+            "/calculations/gas-lift-mixing", body=data.model_dump(exclude_unset=True)
+        )
+        return GasLiftMixingCalculationResponseModel.model_validate(body)
 
     def calculate_gor_recombination(
         self, data: GorRecombinationCalculationRequestModel
