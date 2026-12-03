@@ -1,4 +1,4 @@
-from typing import Annotated
+from typing import Annotated, Literal
 
 import typer
 
@@ -38,6 +38,15 @@ app.command("api")(api_command)
 @app.command("mcp")
 def mcp_command(
     url: UrlOption = None,
+    mode: Annotated[
+        Literal["direct", "code", "hybrid"] | None,
+        typer.Option(
+            "--mode",
+            help="direct: one MCP tool per operation. code: one execute tool that runs a Python "
+            "script calling the operations. hybrid: both. Without it, the server's default, "
+            "direct. A deployment without code mode serves direct.",
+        ),
+    ] = None,
     verbose: Annotated[
         bool, typer.Option("--verbose", help="Log more to stderr (never tokens).")
     ] = False,
@@ -54,7 +63,7 @@ def mcp_command(
             if (exc.name or "").partition(".")[0] not in MCP_MODULES:
                 raise
             raise ConfigurationError(MCP_INSTALL_HINT) from None
-        serve(url, verbose=verbose)
+        serve(url, mode=mode, verbose=verbose)
 
 
 def _print_version(value: bool) -> None:

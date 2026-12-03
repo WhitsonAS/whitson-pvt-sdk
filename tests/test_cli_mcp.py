@@ -38,6 +38,7 @@ class Backend:
             "refresh_token": "refresh-2",
         }
         self.paths: list[str] = []
+        self.mcp_queries: list[str] = []
         self.refreshed_with: list[str] = []
         self.forbidden = False
         self.me: JSONResponse | None = None
@@ -82,6 +83,8 @@ def _backend_app(backend: Backend):
     async def recording(scope, receive, send):
         if scope["type"] == "http":
             backend.paths.append(scope["path"])
+            if scope["path"] == "/mcp":
+                backend.mcp_queries.append(scope["query_string"].decode())
             if backend.forbidden and scope["path"] == "/mcp":
                 await JSONResponse({"error": "insufficient_scope"}, 403)(scope, receive, send)
                 return
@@ -314,6 +317,18 @@ def test_mcp_reports_a_login_without_access_to_mcp_as_authentication(backend, st
     assert result.exit_code == 3
     assert f"{backend.url}/mcp refused access with this credential (HTTP 403)" in result.stderr
     assert result.stdout == ""
+
+
+@pytest.mark.parametrize(
+    ("arguments", "query"), [([], ""), (["--mode", "code"], "mode=code")], ids=["default", "code"]
+)
+def test_mcp_asks_the_server_for_the_chosen_mode(backend, store_login, arguments, query):
+    _save_login(store_login, backend.url, expired=False)
+    backend.forbidden = True
+
+    runner.invoke(app, ["mcp", "--url", backend.url, *arguments])
+
+    assert set(backend.mcp_queries) == {query}
 
 
 def test_mcp_without_a_login_exits_before_serving(backend):

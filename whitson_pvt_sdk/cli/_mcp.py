@@ -47,8 +47,8 @@ class LoginBearer(httpx2.Auth):
             )
 
     async def _refused_login(self, refused: httpx2.Request) -> AuthError:
-        # FastMCP answers any refusal on /mcp with a generic 401, so ask the API why, with the
-        # same token and without renewing it again.
+        # /mcp gives FastMCP's generic reason for any token the server does not recognize, so
+        # ask the API why, with the same token and without renewing it again.
         probe = httpx2.Request(
             "GET",
             f"{self._base_url}{API_PREFIX}/me",
@@ -78,11 +78,11 @@ class LoginBearer(httpx2.Auth):
         )
 
 
-def serve(url: str | None, *, verbose: bool) -> None:
+def serve(url: str | None, *, mode: str | None, verbose: bool) -> None:
     resolved = resolve_credential(url, token=None)
     base_url = resolved.url
     transport = StreamableHttpTransport(
-        f"{base_url}/mcp",
+        f"{base_url}/mcp" if mode is None else f"{base_url}/mcp?mode={mode}",
         headers={CLIENT_HEADER: f"wpvt/{__version__}"},
         auth=LoginBearer(BearerSource(resolved.credential), base_url),
     )

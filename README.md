@@ -469,6 +469,10 @@ claude mcp add wpvt -- wpvt mcp
 codex mcp add wpvt -- wpvt mcp
 ```
 
+- `--mode` picks the tools the server offers: `direct`, one tool per operation; `code`, one
+  `execute` tool that runs a Python script calling the operations, so a task that needs many calls
+  takes one; `hybrid`, both. Without it the server serves its default, `direct`, and so does a
+  deployment without code mode. For example `claude mcp add wpvt -- wpvt mcp --mode code`.
 - MCP currently needs a login from `wpvt auth login`; the server refuses API tokens
   (`whitson_pvt_...`) on MCP. When it refuses the token in `WHITSON_PVT_TOKEN`, `wpvt mcp` says
   to unset it and log in, and to check the token with `wpvt auth status` if it should work
@@ -477,9 +481,9 @@ codex mcp add wpvt -- wpvt mcp
   a credential the server refuses, or an unreachable deployment, it exits before serving with
   the message on stderr, so the host shows the server as failed. A login that stops working while
   serving turns into a tool error naming `wpvt auth login --url ...`.
-- The MCP endpoint does not say why it refuses a stored login, so `wpvt mcp` then asks
-  `/external/v2/me` with the same token and shows its reason, such as the 30-day web sign-in rule
-  above. It suggests `wpvt auth login` only when the API gives no reason, and says so when the API
+- The MCP endpoint's refusal can carry FastMCP's generic reason instead of the API's, so
+  `wpvt mcp` asks `/external/v2/me` with the same token and shows its reason, such as the 30-day
+  web sign-in rule above. It suggests `wpvt auth login` only when the API gives no reason, and says so when the API
   accepts the login that MCP refuses.
 - The stored login renews itself, is persisted under the store's lock and goes only to its own
   deployment. Every request carries `X-PVT-Client: wpvt/<version>`.
