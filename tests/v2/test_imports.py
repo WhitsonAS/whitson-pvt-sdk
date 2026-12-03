@@ -1,6 +1,7 @@
 import json
 
 import pytest
+from pydantic import ValidationError
 
 from whitson_pvt_sdk.v2.models import (
     ImportCommitRequestModel,
@@ -84,6 +85,28 @@ def test_import_session_review_commit_and_delete(client, httpx2_mock):
     assert isinstance(result, ImportCommitResultModel)
     assert json.loads(httpx2_mock.get_requests()[-1].content) == {"selected_record_ids": [8]}
     assert client.import_sessions.delete(7) is None
+
+
+def test_import_session_responses_tolerate_fields_added_by_the_server(client, httpx2_mock):
+    httpx2_mock.add_response(
+        method="GET",
+        url=f"{BASE_URL}/import-sessions/7",
+        json={
+            **SESSION,
+            "added_session_field": 1,
+            "options": {"source_format": "osdu", "added_option": True},
+            "summary": {"total_records": 1, "added_count": 2},
+        },
+    )
+    session = client.import_sessions.get(7)
+    assert session.id == 7
+    assert session.options.source_format == "osdu"
+    assert session.summary.total_records == 1
+
+
+def test_commit_request_rejects_a_misspelt_selection_instead_of_committing_everything():
+    with pytest.raises(ValidationError):
+        ImportCommitRequestModel.model_validate({"selected_record_id": [8]})
 
 
 @pytest.mark.parametrize("selected_record_ids", [None, []])

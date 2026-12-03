@@ -91,11 +91,11 @@ def rename_schema_ref(ref: str, renames: dict[str, str]) -> str:
     return f"{SCHEMA_REF_PREFIX}{name}"
 
 
-def undiscriminated_unions(spec: JsonObject) -> set[str]:
+def undiscriminated_unions(spec: JsonObject) -> dict[str, set[str]]:
     # Validated left to right, an open branch would take a payload meant for a later one
     # and drop the keys it does not know, so every branch but the last must be closed.
     schemas: dict[str, Any] = spec.get("components", {}).get("schemas", {})
-    unions: set[str] = set()
+    unions: dict[str, set[str]] = {}
     for union, schema in schemas.items():
         branches = [
             name
@@ -104,16 +104,19 @@ def undiscriminated_unions(spec: JsonObject) -> set[str]:
         ]
         if "discriminator" in schema or len(branches) < 2:
             continue
+        closed: set[str] = set()
         for branch in branches[:-1]:
             for name in referenced_schemas(branch, schemas):
                 referenced = schemas[name]
-                is_object = referenced.get("type") == "object" or "properties" in referenced
-                if is_object and referenced.get("additionalProperties") is not False:
+                if referenced.get("type") != "object" and "properties" not in referenced:
+                    continue
+                if referenced.get("additionalProperties") is not False:
                     raise SystemExit(
                         f"{union}: {name} must set additionalProperties to false, since "
                         f"{branch} is tried before a later branch of the union"
                     )
-        unions.add(union)
+                closed.add(name)
+        unions[union] = closed
     return unions
 
 

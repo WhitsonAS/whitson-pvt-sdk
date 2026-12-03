@@ -16,9 +16,14 @@ from datamodel_code_generator.format import Formatter
 from datamodel_code_generator.parser import LiteralType
 from pydantic import BaseModel
 
-from sdk_generator.config import GENERATED_DIR, LATEST_VERSION, SUPPORTED_VERSIONS
+from sdk_generator.config import GENERATED_DIR, HTTP_METHODS, LATEST_VERSION, SUPPORTED_VERSIONS
 from sdk_generator.models import Endpoint
-from sdk_generator.openapi import load_openapi, parse_endpoints, undiscriminated_unions
+from sdk_generator.openapi import (
+    SCHEMA_REF_PREFIX,
+    load_openapi,
+    parse_endpoints,
+    undiscriminated_unions,
+)
 from sdk_generator.render import format_python, render_resources
 
 LIST_TYPE_ALIAS_RE = re.compile(
@@ -135,6 +140,7 @@ def generate_model_file(
     collapse_reuse_models: bool,
 ) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
+    unions = undiscriminated_unions(spec)
     config = GenerateConfig(
         input_file_type=InputFileType.OpenAPI,
         input_filename=f"{version}/openapi.json",
@@ -158,12 +164,12 @@ def generate_model_file(
         use_title_as_name=True,
         formatters=[Formatter.RUFF_CHECK, Formatter.RUFF_FORMAT],
         disable_timestamp=True,
+        extra_template_data=response_extra_fields(spec, set().union(*unions.values())),
     )
     array_root_model_names = find_array_root_model_names(spec)
-    union_names = undiscriminated_unions(spec)
     generate(json.dumps(strip_schema_titles(spec)), config=config)
     restore_list_root_models(target, array_root_model_names)
-    validate_unions_left_to_right(target, union_names)
+    validate_unions_left_to_right(target, set(unions))
 
 
 def validate_unions_left_to_right(target: Path, union_names: set[str]) -> None:
@@ -189,6 +195,38 @@ def validate_unions_left_to_right(target: Path, union_names: set[str]) -> None:
         1,
     )
     target.write_text(str(format_python(content)))
+
+
+def response_extra_fields(
+    spec: dict[str, Any], closed: set[str]
+) -> defaultdict[str, dict[str, Any]]:
+    schemas = spec.get("components", {}).get("schemas", {})
+    reached: set[str] = set()
+    pending: list[Any] = [
+        operation.get("responses")
+        for path_item in spec.get("paths", {}).values()
+        for method, operation in path_item.items()
+        if method in HTTP_METHODS
+    ]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, list):
+            pending.extend(value)
+        elif isinstance(value, dict):
+            ref = value.get("$ref")
+            if isinstance(ref, str) and ref.startswith(SCHEMA_REF_PREFIX) and ref not in reached:
+                reached.add(ref)
+                pending.append(schemas[ref.removeprefix(SCHEMA_REF_PREFIX)])
+            pending.extend(value.values())
+    return defaultdict(
+        dict,
+        {
+            ref: {"extra_fields": "ignore"}
+            for ref in reached
+            if (name := ref.removeprefix(SCHEMA_REF_PREFIX)) not in closed
+            and schemas[name].get("additionalProperties") is False
+        },
+    )
 
 
 def find_array_root_model_names(spec: dict[str, Any]) -> set[str]:
