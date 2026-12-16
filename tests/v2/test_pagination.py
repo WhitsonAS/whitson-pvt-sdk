@@ -22,6 +22,29 @@ def test_list_wells_passes_cursor(transport, httpx_mock):
     assert result.pagination.prev_cursor == "prv"
 
 
+def test_list_wells_passes_geology_filters(transport, httpx_mock):
+    httpx_mock.add_response(
+        url=(
+            "https://dev.pvt.whitson.com/external/v2/regions/1/wells"
+            "?basin_id=2&sub_basin_id=3&field_id=4&field_segment_id=5"
+            "&formation_id=6&formation_zone_id=7"
+        ),
+        json=_pagination_json("wells"),
+    )
+
+    result = Wells(transport).list(
+        region_id=1,
+        basin_id=2,
+        sub_basin_id=3,
+        field_id=4,
+        field_segment_id=5,
+        formation_id=6,
+        formation_zone_id=7,
+    )
+
+    assert result.wells == []
+
+
 def test_list_black_oil_tables_passes_cursor(transport, httpx_mock):
     httpx_mock.add_response(
         url=(

@@ -22,6 +22,7 @@ from whitson_pvt_sdk.v2.models import (
     FlashCalculationResponseModel,
     GasLiftMixingCalculationRequestModel,
     GasLiftMixingCalculationResponseModel,
+    GeologyItemModel,
     GetBlackOilTableModel,
     GetFluidModelModel,
     GetProjectModel,
@@ -43,10 +44,16 @@ from whitson_pvt_sdk.v2.models import (
     ImportRecordResolutionModel,
     ImportSessionCreateOptionsModel,
     ImportSessionModel,
+    PaginatedBasinsModel,
     PaginatedBlackOilTablesModel,
+    PaginatedFieldSegmentsModel,
+    PaginatedFieldsModel,
     PaginatedFluidModelsModel,
+    PaginatedFormationsModel,
+    PaginatedFormationZonesModel,
     PaginatedProjectsModel,
     PaginatedRegionsModel,
+    PaginatedSubBasinsModel,
     PaginatedWellsModel,
     PhaseEnvelopeCalculationRequestModel,
     PhaseEnvelopeCalculationResponseModel,
@@ -127,12 +134,30 @@ class Wells:
         cursor: str | None = None,
         limit: int | None = None,
         name: str | None = None,
+        basin_id: int | None = None,
+        sub_basin_id: int | None = None,
+        field_id: int | None = None,
+        field_segment_id: int | None = None,
+        formation_id: int | None = None,
+        formation_zone_id: int | None = None,
     ) -> PaginatedWellsModel:
         body = self._transport.get(
             f"/regions/{region_id}/wells",
             params={
                 **PaginationParams(cursor=cursor, limit=limit).model_dump(exclude_none=True),
-                **{key: value for key, value in {"name": name}.items() if value is not None},
+                **{
+                    key: value
+                    for key, value in {
+                        "name": name,
+                        "basin_id": basin_id,
+                        "sub_basin_id": sub_basin_id,
+                        "field_id": field_id,
+                        "field_segment_id": field_segment_id,
+                        "formation_id": formation_id,
+                        "formation_zone_id": formation_zone_id,
+                    }.items()
+                    if value is not None
+                },
             },
         )
         return PaginatedWellsModel.model_validate(body)
@@ -143,9 +168,26 @@ class Wells:
         cursor: str | None = None,
         limit: int | None = None,
         name: str | None = None,
+        basin_id: int | None = None,
+        sub_basin_id: int | None = None,
+        field_id: int | None = None,
+        field_segment_id: int | None = None,
+        formation_id: int | None = None,
+        formation_zone_id: int | None = None,
     ) -> Iterator[GetWellSimpleModel]:
         return Paginator.iterate(
-            self.list, "wells", region_id=region_id, cursor=cursor, limit=limit, name=name
+            self.list,
+            "wells",
+            region_id=region_id,
+            cursor=cursor,
+            limit=limit,
+            name=name,
+            basin_id=basin_id,
+            sub_basin_id=sub_basin_id,
+            field_id=field_id,
+            field_segment_id=field_segment_id,
+            formation_id=formation_id,
+            formation_zone_id=formation_zone_id,
         )
 
     def list_all(
@@ -154,9 +196,26 @@ class Wells:
         cursor: str | None = None,
         limit: int | None = None,
         name: str | None = None,
+        basin_id: int | None = None,
+        sub_basin_id: int | None = None,
+        field_id: int | None = None,
+        field_segment_id: int | None = None,
+        formation_id: int | None = None,
+        formation_zone_id: int | None = None,
     ) -> ListType[GetWellSimpleModel]:
         return Paginator.list_all(
-            self.list, "wells", region_id=region_id, cursor=cursor, limit=limit, name=name
+            self.list,
+            "wells",
+            region_id=region_id,
+            cursor=cursor,
+            limit=limit,
+            name=name,
+            basin_id=basin_id,
+            sub_basin_id=sub_basin_id,
+            field_id=field_id,
+            field_segment_id=field_segment_id,
+            formation_id=formation_id,
+            formation_zone_id=formation_zone_id,
         )
 
     def create(self, data: CreateWellModel) -> GetWellModel:
@@ -493,6 +552,157 @@ class Calculations:
         return VolumetricToCompositionConversionCalculationResponseModel.model_validate(body)
 
 
+class Basins:
+    _transport: HTTPTransport
+
+    def __init__(self, transport: HTTPTransport) -> None:
+        self._transport = transport
+
+    def list(
+        self, cursor: str | None = None, limit: int | None = None, name: str | None = None
+    ) -> PaginatedBasinsModel:
+        body = self._transport.get(
+            "/basins",
+            params={
+                **PaginationParams(cursor=cursor, limit=limit).model_dump(exclude_none=True),
+                **{key: value for key, value in {"name": name}.items() if value is not None},
+            },
+        )
+        return PaginatedBasinsModel.model_validate(body)
+
+    def iterate(
+        self, cursor: str | None = None, limit: int | None = None, name: str | None = None
+    ) -> Iterator[GeologyItemModel]:
+        return Paginator.iterate(self.list, "basins", cursor=cursor, limit=limit, name=name)
+
+    def list_all(
+        self, cursor: str | None = None, limit: int | None = None, name: str | None = None
+    ) -> ListType[GeologyItemModel]:
+        return Paginator.list_all(self.list, "basins", cursor=cursor, limit=limit, name=name)
+
+
+class FieldSegments:
+    _transport: HTTPTransport
+
+    def __init__(self, transport: HTTPTransport) -> None:
+        self._transport = transport
+
+    def list(
+        self, cursor: str | None = None, limit: int | None = None, name: str | None = None
+    ) -> PaginatedFieldSegmentsModel:
+        body = self._transport.get(
+            "/field-segments",
+            params={
+                **PaginationParams(cursor=cursor, limit=limit).model_dump(exclude_none=True),
+                **{key: value for key, value in {"name": name}.items() if value is not None},
+            },
+        )
+        return PaginatedFieldSegmentsModel.model_validate(body)
+
+    def iterate(
+        self, cursor: str | None = None, limit: int | None = None, name: str | None = None
+    ) -> Iterator[GeologyItemModel]:
+        return Paginator.iterate(self.list, "field_segments", cursor=cursor, limit=limit, name=name)
+
+    def list_all(
+        self, cursor: str | None = None, limit: int | None = None, name: str | None = None
+    ) -> ListType[GeologyItemModel]:
+        return Paginator.list_all(
+            self.list, "field_segments", cursor=cursor, limit=limit, name=name
+        )
+
+
+class Fields:
+    _transport: HTTPTransport
+
+    def __init__(self, transport: HTTPTransport) -> None:
+        self._transport = transport
+
+    def list(
+        self, cursor: str | None = None, limit: int | None = None, name: str | None = None
+    ) -> PaginatedFieldsModel:
+        body = self._transport.get(
+            "/fields",
+            params={
+                **PaginationParams(cursor=cursor, limit=limit).model_dump(exclude_none=True),
+                **{key: value for key, value in {"name": name}.items() if value is not None},
+            },
+        )
+        return PaginatedFieldsModel.model_validate(body)
+
+    def iterate(
+        self, cursor: str | None = None, limit: int | None = None, name: str | None = None
+    ) -> Iterator[GeologyItemModel]:
+        return Paginator.iterate(self.list, "fields", cursor=cursor, limit=limit, name=name)
+
+    def list_all(
+        self, cursor: str | None = None, limit: int | None = None, name: str | None = None
+    ) -> ListType[GeologyItemModel]:
+        return Paginator.list_all(self.list, "fields", cursor=cursor, limit=limit, name=name)
+
+
+class FormationZones:
+    _transport: HTTPTransport
+
+    def __init__(self, transport: HTTPTransport) -> None:
+        self._transport = transport
+
+    def list(
+        self, cursor: str | None = None, limit: int | None = None, name: str | None = None
+    ) -> PaginatedFormationZonesModel:
+        body = self._transport.get(
+            "/formation-zones",
+            params={
+                **PaginationParams(cursor=cursor, limit=limit).model_dump(exclude_none=True),
+                **{key: value for key, value in {"name": name}.items() if value is not None},
+            },
+        )
+        return PaginatedFormationZonesModel.model_validate(body)
+
+    def iterate(
+        self, cursor: str | None = None, limit: int | None = None, name: str | None = None
+    ) -> Iterator[GeologyItemModel]:
+        return Paginator.iterate(
+            self.list, "formation_zones", cursor=cursor, limit=limit, name=name
+        )
+
+    def list_all(
+        self, cursor: str | None = None, limit: int | None = None, name: str | None = None
+    ) -> ListType[GeologyItemModel]:
+        return Paginator.list_all(
+            self.list, "formation_zones", cursor=cursor, limit=limit, name=name
+        )
+
+
+class Formations:
+    _transport: HTTPTransport
+
+    def __init__(self, transport: HTTPTransport) -> None:
+        self._transport = transport
+
+    def list(
+        self, cursor: str | None = None, limit: int | None = None, name: str | None = None
+    ) -> PaginatedFormationsModel:
+        body = self._transport.get(
+            "/formations",
+            params={
+                **PaginationParams(cursor=cursor, limit=limit).model_dump(exclude_none=True),
+                **{key: value for key, value in {"name": name}.items() if value is not None},
+            },
+        )
+        return PaginatedFormationsModel.model_validate(body)
+
+    def iterate(
+        self, cursor: str | None = None, limit: int | None = None, name: str | None = None
+    ) -> Iterator[GeologyItemModel]:
+        return Paginator.iterate(self.list, "formations", cursor=cursor, limit=limit, name=name)
+
+    def list_all(
+        self, cursor: str | None = None, limit: int | None = None, name: str | None = None
+    ) -> ListType[GeologyItemModel]:
+        return Paginator.list_all(self.list, "formations", cursor=cursor, limit=limit, name=name)
+
+
 class ImportRecords:
     _transport: HTTPTransport
 
@@ -578,6 +788,35 @@ class ImportSessions:
             body=data.model_dump(exclude_unset=True),
         )
         return ImportRecordModel.model_validate(body)
+
+
+class SubBasins:
+    _transport: HTTPTransport
+
+    def __init__(self, transport: HTTPTransport) -> None:
+        self._transport = transport
+
+    def list(
+        self, cursor: str | None = None, limit: int | None = None, name: str | None = None
+    ) -> PaginatedSubBasinsModel:
+        body = self._transport.get(
+            "/sub-basins",
+            params={
+                **PaginationParams(cursor=cursor, limit=limit).model_dump(exclude_none=True),
+                **{key: value for key, value in {"name": name}.items() if value is not None},
+            },
+        )
+        return PaginatedSubBasinsModel.model_validate(body)
+
+    def iterate(
+        self, cursor: str | None = None, limit: int | None = None, name: str | None = None
+    ) -> Iterator[GeologyItemModel]:
+        return Paginator.iterate(self.list, "sub_basins", cursor=cursor, limit=limit, name=name)
+
+    def list_all(
+        self, cursor: str | None = None, limit: int | None = None, name: str | None = None
+    ) -> ListType[GeologyItemModel]:
+        return Paginator.list_all(self.list, "sub_basins", cursor=cursor, limit=limit, name=name)
 
 
 def _meta_data(options: BaseModel) -> dict | None:

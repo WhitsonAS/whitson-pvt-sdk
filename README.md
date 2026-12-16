@@ -122,6 +122,8 @@ Limit defaults to the API default (usually 20) when omitted. `iterate()` and
 
 All five resources also accept `name=` on `list()`, `iterate()`, and `list_all()`.
 This is a case-insensitive exact match; the API trims surrounding whitespace.
+`wells` also filters by `basin_id`, `sub_basin_id`, `field_id`, `field_segment_id`,
+`formation_id`, and `formation_zone_id`.
 
 ### Staged imports and OSDU export (v2)
 

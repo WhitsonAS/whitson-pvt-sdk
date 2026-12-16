@@ -1,5 +1,6 @@
 from whitson_pvt_sdk.v2.models import (
     CreateRegionModel,
+    GetRegionModel,
     PaginatedRegionsModel,
     UpdateRegionModel,
 )
@@ -60,4 +61,5 @@ def test_update_region_v2_excludes_unset(transport, httpx_mock):
         json=make_region_json(id=1, name="Updated"),
     )
     result = Regions(transport).update(1, UpdateRegionModel(name="Updated"))
+    assert type(result) is GetRegionModel
     assert result.name == "Updated"

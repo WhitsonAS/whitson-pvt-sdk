@@ -21,7 +21,83 @@ class ApiErrorResponse(BaseModel):
     status_code: int
 
 
+ApiScope = TypeAliasType(
+    "ApiScope",
+    Literal[
+        "regions:read",
+        "regions:write",
+        "wells:read",
+        "wells:write",
+        "samples:read",
+        "samples:write",
+        "projects:read",
+        "fluid-models:read",
+        "reports:read",
+        "imports:write",
+        "calculations:run",
+    ],
+)
+
+
+class ApiTokenCaller(BaseModel):
+    email: str | None
+    """
+    Email of that user; null for an integration's service account.
+    """
+    kind: Literal["api_token"]
+    """
+    An integration API token.
+    """
+    name: str | None
+    """
+    Name of that user.
+    """
+    role: Role
+    """
+    Role the credential acts with.
+    """
+    scopes: list[UserScope]
+    """
+    External API scopes this credential may use: those it was issued or consented with, narrowed by the role.
+    """
+    token_id: int
+    """
+    Id of the API token.
+    """
+    token_name: str
+    """
+    Name of the API token.
+    """
+    user_id: int
+    """
+    Id of the whitsonPVT user the credential acts as.
+    """
+
+
 ArchiveEntity = TypeAliasType("ArchiveEntity", Literal["report", "well", "sample", "experiment"])
+
+
+class AuthConfig(BaseModel):
+    audience: str
+    """
+    Value of the `audience` parameter. Access tokens for it are accepted by this API and by this deployment's MCP server.
+    """
+    client_id: str
+    """
+    Public client id of the whitsonPVT command-line application, a native application without a secret. Log in with the authorization code flow with PKCE or with the device authorization flow.
+    """
+    connection: str | None
+    """
+    Auth0 connection to send as the `connection` parameter, for deployments that log in through a database connection. Null means the client sends none.
+    """
+    issuer: str
+    """
+    Auth0 issuer URL of this deployment, ending in a slash. Discover the authorization, token and device authorization endpoints from `<issuer>.well-known/openid-configuration`.
+    """
+    scopes: list[UserScope]
+    """
+    Scopes to request: every external API scope plus `feedback:write`, which only the MCP server uses. The client adds `offline_access` to get a refresh token; it is not listed because it is not an API scope. The API narrows the granted scopes by the user's role.
+    """
 
 
 BinaryInteractionParameterModel = TypeAliasType(
@@ -589,6 +665,10 @@ class ExperimentImportPayloadModel(BaseModel):
     )
     entity_type: Literal["experiment"] = "experiment"
     experiment_type: str | None = None
+    is_primary: bool | None = None
+    """
+    Marks the experiment as its sample's primary experiment of its type; ignored for types without a primary (only CCE, MSS and DLE have one). On update, false never demotes an existing primary: a primary moves only when another experiment of that type is marked true.
+    """
     name: str | None = None
     sample_name: str | None = None
     type: str | None = None
@@ -882,6 +962,15 @@ class GasLiftMixingCalculationResultModel(BaseModel):
     wellstream_mole_fractions: list[float]
     """
     Wellstream entering the well, without gas lift gas.
+    """
+
+
+class GeologyItemModel(BaseModel):
+    id: int
+    name: str
+    well_count: int
+    """
+    Wells assigned to it that the caller can see.
     """
 
 
@@ -1202,6 +1291,9 @@ GorUnit = TypeAliasType(
 HeightUnit = TypeAliasType("HeightUnit", Literal["m", "ft"])
 
 
+Id = TypeAliasType("Id", Annotated[int, Field(gt=0, le=2147483647)])
+
+
 class ImportCollisionModel(BaseModel):
     entity: ArchiveEntity
     import_parent_natural_key_id: str | None = None
@@ -1252,6 +1344,12 @@ ImportContextResolution = TypeAliasType(
 
 
 ImportFileTargetType = TypeAliasType("ImportFileTargetType", Literal["report", "additional_file"])
+
+
+ImportMatchAction = TypeAliasType("ImportMatchAction", Literal["link", "update"])
+"""
+What a record matched to an existing entity does: link keeps the entity unchanged, update overwrites it with the imported fields. A new experiment flagged primary replaces the sample's primary of that type in both modes; in update mode a matched experiment flagged primary also becomes the primary. The flag applies only to CCE, MSS and DLE.
+"""
 
 
 ImportMatchConfidence = TypeAliasType(
@@ -1401,6 +1499,7 @@ class ImportSessionCreateOptionsModel(BaseModel):
     allow_rafs: bool | None = True
     allow_whitson_payload: bool | None = True
     import_mode: ImportMode | None = "auto"
+    on_match: ImportMatchAction | None = "link"
     region_id: int | None = None
     requested_source_format: RequestedSourceFormat | None = "auto"
     target_report_id: int | None = None
@@ -1490,6 +1589,21 @@ IonType = TypeAliasType("IonType", Literal["anion", "cation"])
 
 
 LabVolumeUnit = TypeAliasType("LabVolumeUnit", Literal["L", "mL", "cm3", "m3"])
+
+
+class LegacyClientCaller(BaseModel):
+    client_subject: str | None
+    """
+    Subject (`sub` claim) of the client.
+    """
+    full_access: Literal[True]
+    """
+    A legacy client has every scope and sees every row.
+    """
+    kind: Literal["legacy_client"]
+    """
+    A legacy Auth0 client-credentials token.
+    """
 
 
 class LiberatedGasComponentModel(BaseModel):
@@ -1588,7 +1702,7 @@ class MultiContactExperimentModel(BaseModel):
     density_unit: DensityUnit | None = "g/cm3"
     direction: MultiContactDirection
     equilibrium_volume_unit: LabVolumeUnit | None = "cm3"
-    fvf_gas_unit: GasFvfUnit | None = "m3/Sm3"
+    fvf_gas_unit: FvfUnit | None = "m3/Sm3"
     fvf_oil_unit: FvfUnit | None = "m3/Sm3"
     gas_oil_ratio_unit: GorUnit | None = "Sm3/Sm3"
     injection_gas_composition: CompositionModel | None = None
@@ -1609,7 +1723,13 @@ class MultiContactExperimentModel(BaseModel):
     volume_injected_unit: LabVolumeUnit | None = "cm3"
 
 
+MultiContactSaturationPressureType = TypeAliasType(
+    "MultiContactSaturationPressureType", Literal["Dewpoint", "Bubblepoint"]
+)
+
+
 class MultiContactStageCCEDataModel(BaseModel):
+    is_saturation_pressure: bool | None = False
     pressure: float
     relative_oil_volume: float | None = None
     relative_total_volume: float | None = None
@@ -1644,6 +1764,7 @@ class MultiContactStageModel(BaseModel):
     relative_moles_injected: float | None = None
     relative_oil_volume_unit: RelativeOilVolumeBasis | None = "Vo/Vsat (%)"
     relative_volume_injected: float | None = None
+    saturation_pressure_type: MultiContactSaturationPressureType | None = None
     single_phase_density_unit: DensityUnit | None = "g/cm3"
     single_phase_viscosity_unit: ViscosityUnit | None = "cP"
     upper_phase_composition: CompositionModel | None = None
@@ -1676,13 +1797,38 @@ OriginalFluidVolume = TypeAliasType("OriginalFluidVolume", Annotated[float, Fiel
 OutputUnitSystem = TypeAliasType("OutputUnitSystem", Literal["SI", "FIELD", "CANADA"])
 
 
+class PaginatedBasinsModel(BaseModel):
+    basins: list[GeologyItemModel]
+    pagination: PaginationMeta
+
+
 class PaginatedBlackOilTablesModel(BaseModel):
     black_oil_tables: list[GetSimpleBlackOilTableModel]
     pagination: PaginationMeta
 
 
+class PaginatedFieldSegmentsModel(BaseModel):
+    field_segments: list[GeologyItemModel]
+    pagination: PaginationMeta
+
+
+class PaginatedFieldsModel(BaseModel):
+    fields: list[GeologyItemModel]
+    pagination: PaginationMeta
+
+
 class PaginatedFluidModelsModel(BaseModel):
     fluid_models: list[GetSimpleFluidModelModel]
+    pagination: PaginationMeta
+
+
+class PaginatedFormationZonesModel(BaseModel):
+    formation_zones: list[GeologyItemModel]
+    pagination: PaginationMeta
+
+
+class PaginatedFormationsModel(BaseModel):
+    formations: list[GeologyItemModel]
     pagination: PaginationMeta
 
 
@@ -1694,6 +1840,11 @@ class PaginatedProjectsModel(BaseModel):
 class PaginatedRegionsModel(BaseModel):
     pagination: PaginationMeta
     regions: list[GetRegionModel]
+
+
+class PaginatedSubBasinsModel(BaseModel):
+    pagination: PaginationMeta
+    sub_basins: list[GeologyItemModel]
 
 
 class PaginatedWellsModel(BaseModel):
@@ -1754,7 +1905,8 @@ class PhasePropertiesModel(BaseModel):
 
 
 PressureUnit = TypeAliasType(
-    "PressureUnit", Literal["bara", "barg", "psia", "psig", "kPaa", "kPag", "atm", "atmg"]
+    "PressureUnit",
+    Literal["bara", "barg", "psia", "psig", "kPaa", "kPag", "atm", "atmg", "Paa", "Pag"],
 )
 
 
@@ -1786,6 +1938,13 @@ class RateLimitErrorResponse(BaseModel):
 RecombinationType = TypeAliasType(
     "RecombinationType", Literal["total_gor", "first_stage_separator_gor"]
 )
+
+
+class RegionIdModel(BaseModel):
+    model_config = ConfigDict(
+        extra="ignore",
+    )
+    id: int
 
 
 RegionType = TypeAliasType(
@@ -1836,6 +1995,23 @@ ReservoirType = TypeAliasType("ReservoirType", Literal["Conventional", "Unconven
 
 
 ResistivityUnit = TypeAliasType("ResistivityUnit", Literal["ohm-m"])
+
+
+Role = TypeAliasType("Role", Literal["admin", "sample_editor", "project_editor", "reader"])
+
+
+class SampleIdListModel(BaseModel):
+    model_config = ConfigDict(
+        extra="ignore",
+    )
+    samples: list[SampleIdModel]
+
+
+class SampleIdModel(BaseModel):
+    model_config = ConfigDict(
+        extra="ignore",
+    )
+    id: int
 
 
 class SampleImportPayloadModel(BaseModel):
@@ -2180,6 +2356,7 @@ class TBPCutModel(BaseModel):
     density: float | None = None
     lower_temperature: float | None = None
     mass_amount: float | None = None
+    mole_amount: float | None = None
     mw: float | None = None
     upper_temperature: float | None = None
     volume_amount: float | None = None
@@ -2192,6 +2369,7 @@ class TBPExperimentModel(BaseModel):
     density_unit: DensityUnit | None = "g/cm3"
     lower_temperature_unit: TemperatureUnit | None = "C"
     mass_amount_unit: AmountUnit | None = "%"
+    mole_amount_unit: AmountUnit | None = "%"
     name: str
     type: Literal["TBP"]
     upper_temperature_unit: TemperatureUnit | None = "C"
@@ -2209,6 +2387,17 @@ class TokenData(BaseModel):
     expires_at: float | None = 0
     expires_in: int
     token_type: str
+
+
+class TokenErrorResponse(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+    )
+    error: Literal["unsupported_grant_type"] | None = None
+    error_description: str | None = None
+    message: str
+    status: str
+    status_code: int
 
 
 class UpdateRegionModel(BaseModel):
@@ -2478,6 +2667,57 @@ class UpdateWellModel(BaseModel):
 
 class UpdateWellsListModel(RootModel[list[UpdateWellItemModel]]):
     root: list[UpdateWellItemModel]
+
+
+UpdatedRegionModel = TypeAliasType("UpdatedRegionModel", RegionIdModel | GetRegionModel)
+
+
+UpdatedSampleListModel = TypeAliasType(
+    "UpdatedSampleListModel", SampleIdListModel | GetSampleListModel
+)
+
+
+UpdatedSampleModel = TypeAliasType("UpdatedSampleModel", SampleIdModel | GetSampleModel)
+
+
+UserScope = TypeAliasType("UserScope", ApiScope | Literal["feedback:write"])
+
+
+class UserTokenCaller(BaseModel):
+    client_id: str | None
+    """
+    OAuth client that obtained the token (its `azp` claim). Informational only; it grants nothing.
+    """
+    email: str | None
+    """
+    Email of that user; null for an integration's service account.
+    """
+    kind: Literal["user_token"]
+    """
+    A user's access token from an OAuth login, such as the command-line tool or an MCP client.
+    """
+    name: str | None
+    """
+    Name of that user.
+    """
+    role: Role
+    """
+    Role the credential acts with.
+    """
+    scopes: list[UserScope]
+    """
+    External API scopes this credential may use: those it was issued or consented with, narrowed by the role.
+    """
+    user_id: int
+    """
+    Id of the whitsonPVT user the credential acts as.
+    """
+
+
+Caller = TypeAliasType(
+    "Caller",
+    Annotated[ApiTokenCaller | UserTokenCaller | LegacyClientCaller, Field(discriminator="kind")],
+)
 
 
 UtcDatetime = TypeAliasType("UtcDatetime", AwareDatetime)
@@ -2928,6 +3168,23 @@ class VolumetricToCompositionConversionInputModel(BaseModel):
     pressure: float
 
 
+class WellIdListModel(BaseModel):
+    model_config = ConfigDict(
+        extra="ignore",
+    )
+    wells: list[WellIdModel]
+
+
+class WellIdModel(BaseModel):
+    model_config = ConfigDict(
+        extra="ignore",
+    )
+    id: int
+
+
+UpdatedWellModel = TypeAliasType("UpdatedWellModel", WellIdModel | GetWellModel)
+
+
 class WellImportPayloadModel(BaseModel):
     model_config = ConfigDict(
         extra="allow",
@@ -2952,6 +3209,9 @@ ImportPayloadModel = TypeAliasType(
 
 class WellsListModel(BaseModel):
     wells: list[GetWellSimpleModel]
+
+
+UpdatedWellsListModel = TypeAliasType("UpdatedWellsListModel", WellIdListModel | WellsListModel)
 
 
 ZipArchiveResponse = TypeAliasType("ZipArchiveResponse", bytes)
