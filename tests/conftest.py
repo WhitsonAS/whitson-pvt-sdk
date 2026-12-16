@@ -5,7 +5,7 @@ from collections.abc import Callable, Iterator, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, TypedDict, Unpack
-from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import httpx2
 import keyring
@@ -78,7 +78,7 @@ class PageResponse(BaseModel):
         return self.status, None if heading is None else heading[1]
 
 
-def open_page(request: str | urllib.request.Request) -> PageResponse:
+def open_page(request: str) -> PageResponse:
     try:
         with _BROWSER.open(request, timeout=5) as response:
             status, headers, body = response.status, response.headers, response.read()
@@ -88,10 +88,6 @@ def open_page(request: str | urllib.request.Request) -> PageResponse:
     return PageResponse(
         status=status, location=headers.get("Location"), headers=dict(headers), body=body.decode()
     )
-
-
-def post_form(url: str, fields: list[tuple[str, str]]) -> PageResponse:
-    return open_page(urllib.request.Request(url, data=urlencode(fields).encode(), method="POST"))
 
 
 def query_params(url: str) -> dict[str, str]:

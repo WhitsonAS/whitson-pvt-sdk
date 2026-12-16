@@ -1,5 +1,4 @@
 import json
-import re
 import subprocess
 import sys
 import threading
@@ -21,7 +20,6 @@ from tests.conftest import (
     auth_config,
     form,
     open_page,
-    post_form,
     query_params,
 )
 from whitson_pvt_sdk.cli._app import app
@@ -266,6 +264,7 @@ def _device_login_server(
     scopes=("read:data",),
     issued: str | None = None,
     provider=PROVIDER,
+    refusal: dict | None = None,
 ) -> None:
     monkeypatch.setattr("whitson_pvt_sdk.login.time.sleep", lambda _: None)
     httpx2_mock.add_response(
@@ -283,6 +282,9 @@ def _device_login_server(
             "expires_in": 600,
         },
     )
+    if refusal is not None:
+        httpx2_mock.add_response(method="POST", url=TOKEN_ENDPOINT, **refusal)
+        return
     httpx2_mock.add_response(
         method="POST",
         url=TOKEN_ENDPOINT,
@@ -400,7 +402,8 @@ def test_device_login_makes_the_login_the_default_and_prints_who(
     assert json.loads(result.stdout) == {
         "url": base_url,
         "identity": IDENTITY,
-        "not_granted": {"by_server": [], "by_role": []},
+        "granted": ["read:data"],
+        "not_granted": [],
     }
     assert "WXYZ-1234" in result.stderr
     assert [
@@ -482,7 +485,7 @@ def test_login_rejected_by_the_deployment_reports_its_reason_and_leaves_the_old_
             "regions:read samples:read calculations:run offline_access",
         ),
     ],
-    ids=["all-without-terminal", "one", "read-shorthand-and-one"],
+    ids=["all-by-default", "one", "read-shorthand-and-one"],
 )
 def test_login_requests_the_chosen_scopes_and_offline_access(
     base_url, httpx2_mock, monkeypatch, store, options, requested
@@ -529,53 +532,179 @@ def test_login_refuses_scopes_the_deployment_does_not_offer_before_signing_in(
     assert store.get(base_url) is None
 
 
-BY_SERVER = "Not granted by the login server: "
-BY_ROLE = "Not granted: "
+NARROWED = "regions:read samples:read calculations:run offline_access"
+NOT_GRANTED = " (not allowed during sign-in, or not allowed by your role)."
+WRITE_HINT = (
+    "To get write access, run `wpvt auth login` again and allow it on the page that opens after "
+    "you sign in, where you choose what wpvt can do; it is offered only when your role allows it."
+)
 
 
 @pytest.mark.parametrize("json_output", [False, True], ids=["text", "json"])
 @pytest.mark.parametrize(
-    ("issued", "allowed", "by_server", "by_role"),
+    ("options", "issued", "allowed", "not_granted", "lines"),
     [
-        (None, ["regions:read", "samples:read"], [], ["regions:write"]),
-        ("offline_access", [], ["regions:read", "regions:write", "samples:read"], []),
         (
-            "regions:read regions:write offline_access",
-            ["regions:read"],
-            ["samples:read"],
+            [],
+            " ".join([*OFFERED_SCOPES, "offline_access"]),
+            OFFERED_SCOPES,
+            [],
+            [
+                "Granted access:",
+                "  Read       regions, samples",
+                "  Calculate  calculations",
+                "  Write      regions",
+            ],
+        ),
+        (
+            [],
+            NARROWED,
+            ["regions:read", "samples:read", "calculations:run"],
             ["regions:write"],
+            [
+                "Granted access:",
+                "  Read       regions, samples",
+                "  Calculate  calculations",
+                f"Not granted: regions:write{NOT_GRANTED}",
+                WRITE_HINT,
+            ],
+        ),
+        (
+            [],
+            None,
+            ["regions:read", "samples:read", "calculations:run"],
+            ["regions:write"],
+            [
+                "Granted access:",
+                "  Read       regions, samples",
+                "  Calculate  calculations",
+                f"Not granted: regions:write{NOT_GRANTED}",
+                WRITE_HINT,
+            ],
+        ),
+        (
+            ["--scope", "read", "--scope", "calculations:run"],
+            "regions:read offline_access",
+            ["regions:read", "calculations:run"],
+            ["samples:read", "calculations:run"],
+            [
+                "Granted access:",
+                "  Read       regions",
+                f"Not granted: samples:read, calculations:run{NOT_GRANTED}",
+            ],
+        ),
+        (
+            ["--scope", "regions:write"],
+            "offline_access",
+            [],
+            ["regions:write"],
+            ["Granted access: none", f"Not granted: regions:write{NOT_GRANTED}", WRITE_HINT],
         ),
     ],
-    ids=["role-without-scope-field", "server-dropped-all", "server-and-role"],
+    ids=["all-granted", "no-data-writes", "role-without-scope-field", "subset-narrowed", "none"],
 )
-def test_login_reports_whether_the_server_or_the_role_did_not_grant_a_scope(
-    base_url, httpx2_mock, monkeypatch, json_output, issued, allowed, by_server, by_role
+def test_login_reports_the_granted_access_and_what_was_not_granted(
+    base_url,
+    httpx2_mock,
+    monkeypatch,
+    store,
+    json_output,
+    options,
+    issued,
+    allowed,
+    not_granted,
+    lines,
 ):
     _device_login_server(base_url, httpx2_mock, monkeypatch, OFFERED_SCOPES, issued)
     httpx2_mock.add_response(url=f"{base_url}/external/v2/me", json={**ME, "scopes": allowed})
 
-    scopes = ["--scope", "read", "--scope", "regions:write"]
     output = ["--json"] if json_output else []
-    result = runner.invoke(app, ["auth", "login", "--url", base_url, "--device", *scopes, *output])
+    result = runner.invoke(app, ["auth", "login", "--url", base_url, "--device", *options, *output])
 
     assert result.exit_code == 0, result.stderr
     if json_output:
-        assert json.loads(result.stdout)["not_granted"] == {
-            "by_server": by_server,
-            "by_role": by_role,
-        }
-        return
-    expected = [
-        *(
-            [f"{BY_SERVER}{', '.join(by_server)}. It left them out of the token"]
-            if by_server
-            else []
+        report = json.loads(result.stdout)
+        assert (report["granted"], report["not_granted"]) == (
+            [scope for scope in allowed if scope not in not_granted],
+            not_granted,
+        )
+    else:
+        assert result.stdout.splitlines()[1:] == lines
+    assert store.default_url() == base_url
+    _no_secrets(result)
+
+
+@pytest.mark.parametrize("json_output", [False, True], ids=["text", "json"])
+def test_status_after_a_login_without_data_writes_shows_only_the_granted_access(
+    base_url, httpx2_mock, monkeypatch, store, json_output
+):
+    granted = ["regions:read", "samples:read", "calculations:run"]
+    _device_login_server(base_url, httpx2_mock, monkeypatch, OFFERED_SCOPES, NARROWED)
+    httpx2_mock.add_response(
+        url=f"{base_url}/external/v2/me", json={**ME, "scopes": granted}, is_reusable=True
+    )
+    assert runner.invoke(app, ["auth", "login", "--url", base_url, "--device"]).exit_code == 0
+
+    output = ["--json"] if json_output else []
+    result = runner.invoke(app, ["auth", "status", *output])
+
+    assert result.exit_code == 0, result.stderr
+    assert active_login(store, base_url).scopes == tuple(granted)
+    if json_output:
+        assert json.loads(result.stdout)["identity"]["scopes"] == granted
+    else:
+        assert result.stdout.splitlines()[3:] == [
+            "Access:",
+            "  Read       regions, samples",
+            "  Calculate  calculations",
+        ]
+    _no_secrets(result)
+
+
+DENIED = {
+    "status_code": 403,
+    "json": {"error": "access_denied", "error_description": "You cancelled the sign-in."},
+}
+EXPIRED = {"status_code": 400, "json": {"error": "expired_token"}}
+
+
+@pytest.mark.parametrize(
+    ("refusal", "message"),
+    [
+        (DENIED, "The login was denied: You cancelled the sign-in. Nothing was stored."),
+        (
+            {"status_code": 403, "json": {"error": "access_denied"}},
+            "The login was denied. Nothing was stored.",
         ),
-        *([f"{BY_ROLE}{', '.join(by_role)}. Your role on {base_url} does not"] if by_role else []),
-    ]
-    reported = [line for line in result.stdout.splitlines() if line.startswith("Not granted")]
-    for line, start in zip(reported, expected, strict=True):
-        assert line.startswith(start)
+        (
+            EXPIRED,
+            "The login timed out after 600 s; nothing was stored. Run `wpvt auth login` again "
+            "and finish signing in, including the page where you choose what wpvt can do, within "
+            "that time. If that page did not appear after you signed in, ask the administrator of "
+            "https://dev.pvt.whitson.com.",
+        ),
+    ],
+    ids=["cancelled", "denied-without-reason", "timed-out"],
+)
+def test_a_device_login_not_finished_on_the_page_fails_and_stores_nothing(
+    base_url, httpx2_mock, monkeypatch, store, store_login, refusal, message
+):
+    previous = "https://other.pvt.whitson.com"
+    store_login(previous)
+    _device_login_server(base_url, httpx2_mock, monkeypatch, refusal=refusal)
+
+    result = runner.invoke(app, ["auth", "login", "--url", base_url, "--device", "--json"])
+
+    assert result.exit_code == 3
+    assert result.stdout == ""
+    assert json.loads(result.stderr.splitlines()[-1]) == {
+        "error": "authentication",
+        "message": message,
+    }
+    assert httpx2_mock.get_requests(url=f"{base_url}/external/v2/me") == []
+    assert store.get(base_url) is None
+    assert store.default_url() == previous
+    _no_secrets(result)
 
 
 @pytest.fixture
@@ -584,60 +713,44 @@ def terminal(monkeypatch):
 
 
 @pytest.mark.usefixtures("terminal")
-@pytest.mark.parametrize(
-    ("answer", "requested"),
-    [("\n", OFFERED_SCOPES), ("1 samples:read\n", ["regions:read", "samples:read"])],
-    ids=["enter-for-all", "numbers-and-names"],
-)
-def test_device_login_at_a_terminal_asks_for_the_scopes(
-    base_url, httpx2_mock, monkeypatch, store, answer, requested
-):
-    _device_login_server(base_url, httpx2_mock, monkeypatch, OFFERED_SCOPES)
-    httpx2_mock.add_response(url=f"{base_url}/external/v2/me", json={**ME, "scopes": requested})
-
-    result = runner.invoke(app, ["auth", "login", "--url", base_url, "--device"], input=answer)
-
-    assert result.exit_code == 0, result.stderr
-    assert "  1. regions:read" in result.stderr
-    scope = form(httpx2_mock.get_requests(url=DEVICE_ENDPOINT)[0])["scope"]
-    assert scope == " ".join([*requested, "offline_access"])
-    assert list(active_login(store, base_url).scopes) == requested
-
-
-@pytest.mark.usefixtures("terminal")
-def test_browser_login_at_a_terminal_shows_the_scope_page_with_every_scope_ticked(
-    base_url, httpx2_mock, monkeypatch, store
+@pytest.mark.parametrize("cancelled", [False, True], ids=["signed-in", "cancelled"])
+def test_browser_login_at_a_terminal_signs_in_at_once_with_every_scope(
+    base_url, httpx2_mock, monkeypatch, store, cancelled
 ):
     httpx2_mock.add_response(
         url=f"{base_url}/external/v2/auth/config", json=auth_config(scopes=OFFERED_SCOPES)
     )
     httpx2_mock.add_response(url=DISCOVERY, json=PROVIDER)
-    httpx2_mock.add_response(
-        method="POST",
-        url=TOKEN_ENDPOINT,
-        json={
-            "access_token": "stored-access",
-            "refresh_token": "stored-refresh",
-            "token_type": "Bearer",
-            "expires_in": 3600,
-        },
-    )
-    httpx2_mock.add_response(
-        url=f"{base_url}/external/v2/me", json={**ME, "scopes": OFFERED_SCOPES}
-    )
+    if not cancelled:
+        httpx2_mock.add_response(
+            method="POST",
+            url=TOKEN_ENDPOINT,
+            json={
+                "access_token": "stored-access",
+                "refresh_token": "stored-refresh",
+                "token_type": "Bearer",
+                "expires_in": 3600,
+                "scope": NARROWED,
+            },
+        )
+        httpx2_mock.add_response(
+            url=f"{base_url}/external/v2/me",
+            json={**ME, "scopes": ["regions:read", "samples:read", "calculations:run"]},
+        )
     monkeypatch.setenv("DISPLAY", ":0")
-    ticked: list[str] = []
+    starts: list[tuple[int, str | None]] = []
     visits: list[threading.Thread] = []
 
     def sign_in(start_url: str) -> None:
-        page = open_page(start_url).body
-        ticked.extend(re.findall(r'name="scope" value="([^"]*)" checked', page))
-        fields = [("n", re.findall(r'name="n" value="([^"]*)"', page)[0])]
-        chosen = post_form(
-            start_url.split("/start")[0] + "/scopes", fields + [("scope", s) for s in ticked]
+        start = open_page(start_url)
+        starts.append((start.status, start.location))
+        authorize = query_params(start.location or "")
+        answer = (
+            "error=access_denied&error_description=You%20cancelled%20the%20sign-in."
+            if cancelled
+            else "code=the-code"
         )
-        authorize = query_params(chosen.location or "")
-        open_page(f"{authorize['redirect_uri']}?code=the-code&state={authorize['state']}")
+        open_page(f"{authorize['redirect_uri']}?{answer}&state={authorize['state']}")
 
     def open_browser(url: str) -> bool:
         visits.append(threading.Thread(target=sign_in, args=(url,)))
@@ -650,9 +763,24 @@ def test_browser_login_at_a_terminal_shows_the_scope_page_with_every_scope_ticke
     for visit in visits:
         visit.join()
 
-    assert result.exit_code == 0, result.stderr
-    assert sorted(ticked) == sorted(OFFERED_SCOPES)
-    assert list(active_login(store, base_url).scopes) == OFFERED_SCOPES
+    [(status, location)] = starts
+    assert status == 302
+    assert query_params(location or "")["scope"] == " ".join([*OFFERED_SCOPES, "offline_access"])
+    if cancelled:
+        assert result.exit_code == 3
+        assert result.stderr.splitlines()[-1] == (
+            "Error: The login was denied: You cancelled the sign-in. Nothing was stored."
+        )
+        assert store.get(base_url) is None
+    else:
+        assert result.exit_code == 0, result.stderr
+        assert f"Not granted: regions:write{NOT_GRANTED}" in result.stdout.splitlines()
+        assert active_login(store, base_url).scopes == (
+            "regions:read",
+            "samples:read",
+            "calculations:run",
+        )
+    _no_secrets(result)
 
 
 TERMINAL_TITLE = "\x1b]0;x\x07"

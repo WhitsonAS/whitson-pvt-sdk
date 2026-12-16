@@ -7,7 +7,7 @@ import secrets
 import socketserver
 import sys
 import time
-from collections.abc import Callable, Collection
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from functools import cache
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -17,14 +17,7 @@ from urllib.parse import parse_qs, urlsplit
 import httpx2
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, SecretStr, computed_field
 
-from whitson_pvt_sdk import _login_page
-from whitson_pvt_sdk._login_page import (
-    CONTENT_SECURITY_POLICY,
-    READ_SCOPES,
-    Outcome,
-    ScopeForm,
-    login_page,
-)
+from whitson_pvt_sdk._login_page import CONTENT_SECURITY_POLICY, Outcome, login_page
 from whitson_pvt_sdk._oauth import (
     AuthConfig,
     DeviceAuthorization,
@@ -64,11 +57,12 @@ __all__ = [
     "FirstUse",
     "IssuerChanged",
     "LoggedOut",
+    "LoginDenied",
     "LoginMethod",
+    "LoginTimedOut",
     "NewLogin",
     "NoBrowser",
     "Notice",
-    "PickScopes",
     "ScopeChoice",
     "login",
     "logout",
@@ -76,6 +70,8 @@ __all__ = [
 ]
 
 DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
+
+READ_SCOPES = "read"
 
 # Each must be registered as http://127.0.0.1:<port>/callback on the Auth0 command-line application.
 CALLBACK_PORTS = (52817, 54631, 57493, 61287)
@@ -148,16 +144,7 @@ class ChosenScopes(BaseModel):
     names: frozenset[str] = Field(min_length=1)
 
 
-_Ask = Callable[[tuple[str, ...]], Collection[str]]
-
-
-class PickScopes(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    ask: _Ask
-
-
-ScopeChoice = AllScopes | ChosenScopes | PickScopes
+ScopeChoice = AllScopes | ChosenScopes
 
 
 Revocation = Literal["revoked", "not_offered", "failed", "skipped"]
@@ -168,8 +155,20 @@ class NewLogin(BaseModel):
 
     url: str
     credential: ApiToken
-    scopes: tuple[str, ...]
+    requested: tuple[str, ...]
     granted: tuple[str, ...]
+
+
+class LoginDenied(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    reason: str | None
+
+
+class LoginTimedOut(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    seconds: int
 
 
 class LoggedOut(BaseModel):
@@ -189,7 +188,7 @@ def login(
     scopes: ScopeChoice = AllScopes(),
     confirm: Callable[[Confirmation], bool] | None = None,
     trust_host: bool = False,
-) -> _Verified:
+) -> _Verified | LoginDenied | LoginTimedOut:
     trusted = host_trust(base_url, trust_host=trust_host)
     url = trusted.url
     with oauth_client() as http:
@@ -200,7 +199,7 @@ def login(
             config.audience,
             CredentialStore.from_environment().remembered(url),
         )
-        first = _first_phase(scopes, config, url)
+        requested = _requested_scopes(scopes, config, url)
         match decision:
             case Proceed():
                 pass
@@ -212,28 +211,23 @@ def login(
                 if not confirm(confirmation):
                     raise LoginError(f"The login to {url} was cancelled; nothing was stored.")
         provider = discover(http, config.issuer)
-        match method:
-            case DeviceLogin():
-                authorized = _device_flow(http, config, provider, first, output)
-            case BrowserLogin():
-                match _browser_flow(http, config, provider, first, method, output):
-                    case _Authorized() as authorized:
-                        pass
-                    case NoBrowser(reason=reason):
-                        output(f"{reason}, so logging in with a code instead.")
-                        authorized = _device_flow(http, config, provider, first, output)
-        token = authorized.token
+        match _sign_in(http, config, provider, requested, method, output):
+            case LoginDenied() | LoginTimedOut() as unfinished:
+                return unfinished
+            case TokenResponse() as token:
+                pass
         if token.refresh_token is None:
             raise LoginError(
                 f"{config.issuer} returned no refresh token; the login cannot be kept. "
                 "Ask the deployment's administrator to allow offline access for the CLI."
             )
+        granted = token.granted(requested)
         stored = StoredLogin(
             base_url=url,
             issuer=config.issuer,
             client_id=config.client_id,
             audience=config.audience,
-            scopes=authorized.scopes,
+            scopes=granted,
             token_endpoint=provider.token_endpoint,
             access_token=token.access_token,
             refresh_token=token.refresh_token,
@@ -244,8 +238,8 @@ def login(
                 NewLogin(
                     url=url,
                     credential=ApiToken(token=token.access_token),
-                    scopes=authorized.scopes,
-                    granted=token.granted(authorized.scopes),
+                    requested=requested,
+                    granted=granted,
                 )
             )
         except Exception:
@@ -273,82 +267,67 @@ def logout_all() -> list[LoggedOut]:
     return _revoke([entry for entry in removed if entry is not None])
 
 
-class _AwaitingStart(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    scopes: tuple[str, ...]
-
-
-class _AwaitingPick(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    url: str
-    offered: tuple[str, ...]
-    ask: _Ask
-
-    def choose(self, names: Collection[str]) -> tuple[str, ...]:
-        return _chosen_scopes(frozenset(names), self.offered, self.url)
-
-
-_Unstarted = _AwaitingStart | _AwaitingPick
-
-
-def _first_phase(choice: ScopeChoice, config: AuthConfig, url: str) -> _Unstarted:
+def _requested_scopes(choice: ScopeChoice, config: AuthConfig, url: str) -> tuple[str, ...]:
     match choice:
         case AllScopes():
-            return _AwaitingStart(scopes=config.scopes)
+            return config.scopes
         case ChosenScopes(names=names):
-            return _AwaitingStart(scopes=_chosen_scopes(names, config.scopes, url))
-        case PickScopes(ask=ask):
-            return _AwaitingPick(url=url, offered=config.scopes, ask=ask)
-
-
-def _chosen_scopes(names: frozenset[str], offered: tuple[str, ...], url: str) -> tuple[str, ...]:
-    choices = f"Choose from {', '.join(offered)}, or {READ_SCOPES} for every *:read scope."
-    if not names:
-        raise ConfigurationError(f"No scope was chosen for {url}. {choices}")
-    unknown = sorted(names - {READ_SCOPES, *offered})
-    if unknown:
-        raise ConfigurationError(f"{url} does not offer the scope {', '.join(unknown)}. {choices}")
-    requested = tuple(
-        scope
-        for scope in offered
-        if scope in names or (READ_SCOPES in names and scope.endswith(":read"))
-    )
-    if not requested:
-        raise ConfigurationError(f"{url} offers no *:read scope. {choices}")
-    return requested
+            offered = config.scopes
+            choices = f"Choose from {', '.join(offered)}, or {READ_SCOPES} for every *:read scope."
+            unknown = sorted(names - {READ_SCOPES, *offered})
+            if unknown:
+                raise ConfigurationError(
+                    f"{url} does not offer the scope {', '.join(unknown)}. {choices}"
+                )
+            requested = tuple(
+                scope
+                for scope in offered
+                if scope in names or (READ_SCOPES in names and scope.endswith(":read"))
+            )
+            if not requested:
+                raise ConfigurationError(f"{url} offers no *:read scope. {choices}")
+            return requested
 
 
 def _scope_parameter(scopes: tuple[str, ...]) -> str:
     return " ".join([*scopes, "offline_access"])
 
 
-class _Authorized(BaseModel):
+_SignedIn = TokenResponse | LoginDenied | LoginTimedOut
+
+
+def _sign_in(
+    http: httpx2.Client,
+    config: AuthConfig,
+    provider: ProviderMetadata,
+    requested: tuple[str, ...],
+    method: LoginMethod,
+    output: Callable[[Notice], None],
+) -> _SignedIn:
+    match method:
+        case DeviceLogin():
+            return _device_flow(http, config, provider, requested, output)
+        case BrowserLogin():
+            match _browser_flow(http, config, provider, requested, method, output):
+                case NoBrowser(reason=reason):
+                    output(f"{reason}, so logging in with a code instead.")
+                    return _device_flow(http, config, provider, requested, output)
+                case TokenResponse() | LoginDenied() | LoginTimedOut() as signed_in:
+                    return signed_in
+
+
+class _AwaitingStart(BaseModel):
     model_config = ConfigDict(frozen=True)
-
-    token: TokenResponse
-    scopes: tuple[str, ...]
-
-
-class _Picking(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    pick: _AwaitingPick
-    nonce: str
 
 
 class _Started(BaseModel):
     model_config = ConfigDict(frozen=True)
-
-    scopes: tuple[str, ...]
 
 
 class _CodeReceived(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     code: SecretStr
-    scopes: tuple[str, ...]
 
 
 class _AuthorizationRefused(BaseModel):
@@ -373,7 +352,7 @@ class _BrowserNotReached(BaseModel):
     model_config = ConfigDict(frozen=True)
 
 
-_Listening = _Unstarted | _Picking | _Started
+_Listening = _AwaitingStart | _Started
 _Finished = _CodeReceived | _AuthorizationRefused | _StartedTwice
 
 
@@ -381,19 +360,20 @@ def _browser_flow(
     http: httpx2.Client,
     config: AuthConfig,
     provider: ProviderMetadata,
-    first: _Unstarted,
+    requested: tuple[str, ...],
     method: BrowserLogin,
     output: Callable[[Notice], None],
-) -> _Authorized | NoBrowser:
+) -> _SignedIn | NoBrowser:
     verifier = secrets.token_urlsafe(64)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
     authorize = _Authorize(
         config=config,
         endpoint=provider.authorization_endpoint,
+        scopes=requested,
         state=secrets.token_urlsafe(32),
         challenge=challenge.decode().rstrip("="),
     )
-    with _callback_server(authorize, first) as server:
+    with _callback_server(authorize) as server:
         match method.open_browser(server.start_url):
             case NoBrowser() as unavailable:
                 return unavailable
@@ -403,7 +383,7 @@ def _browser_flow(
                 )
         outcome = server.wait(method)
     match outcome:
-        case _CodeReceived(code=code, scopes=scopes):
+        case _CodeReceived(code=code):
             exchanged = post_oauth(
                 http,
                 provider.token_endpoint,
@@ -418,9 +398,11 @@ def _browser_flow(
             )
             match exchanged:
                 case TokenResponse() as token:
-                    return _Authorized(token=token, scopes=scopes)
+                    return token
                 case OAuthError() as error:
                     raise _refused(error)
+        case _AuthorizationRefused(error=OAuthError(error="access_denied") as error):
+            return LoginDenied(reason=error.error_description)
         case _AuthorizationRefused(error=error):
             raise _refused(error)
         case _StartedTwice():
@@ -429,9 +411,7 @@ def _browser_flow(
                 "may have used it first; the login was stopped. Log in again."
             )
         case _CallbackTimedOut():
-            raise LoginError(
-                f"Timed out after {method.timeout:.0f} s waiting for the browser login."
-            )
+            return LoginTimedOut(seconds=math.ceil(method.timeout))
         case _BrowserNotReached():
             return NoBrowser(
                 reason=f"The browser did not open the login link within "
@@ -448,15 +428,16 @@ class _Authorize(BaseModel):
 
     config: AuthConfig
     endpoint: str
+    scopes: tuple[str, ...]
     state: str
     challenge: str
 
-    def url(self, redirect_uri: str, scopes: tuple[str, ...]) -> str:
+    def url(self, redirect_uri: str) -> str:
         params = {
             "response_type": "code",
             "client_id": self.config.client_id,
             "redirect_uri": redirect_uri,
-            "scope": _scope_parameter(scopes),
+            "scope": _scope_parameter(self.scopes),
             "audience": self.config.audience,
             "state": self.state,
             "code_challenge": self.challenge,
@@ -467,11 +448,11 @@ class _Authorize(BaseModel):
         return str(httpx2.URL(self.endpoint).copy_merge_params(params))
 
 
-def _callback_server(authorize: _Authorize, first: _Unstarted) -> "_CallbackServer":
+def _callback_server(authorize: _Authorize) -> "_CallbackServer":
     failure: OSError | None = None
     for port in CALLBACK_PORTS:
         try:
-            return _CallbackServer(port, authorize, first)
+            return _CallbackServer(port, authorize)
         except OSError as exc:
             failure = exc
     raise LoginError(
@@ -485,7 +466,7 @@ class _CallbackServer(HTTPServer):
     # SO_REUSEADDR on Windows would let this bind over another program's listener on the port.
     allow_reuse_address = sys.platform != "win32"
 
-    def __init__(self, port: int, authorize: _Authorize, first: _Unstarted) -> None:
+    def __init__(self, port: int, authorize: _Authorize) -> None:
         super().__init__(("127.0.0.1", port), _CallbackHandler)
         origin = f"http://127.0.0.1:{self.server_address[1]}"
         nonce = secrets.token_urlsafe(32)
@@ -493,10 +474,10 @@ class _CallbackServer(HTTPServer):
         self.redirect_uri = f"{origin}/callback"
         self.start_url = f"{origin}/start?n={nonce}"
         self.authorize = authorize
-        self.phase: _Listening | _Finished = first
+        self.phase: _Listening | _Finished = _AwaitingStart()
 
-    def authorize_url(self, scopes: tuple[str, ...]) -> str:
-        return self.authorize.url(self.redirect_uri, scopes)
+    def authorize_url(self) -> str:
+        return self.authorize.url(self.redirect_uri)
 
     def server_bind(self) -> None:
         socketserver.TCPServer.server_bind(self)
@@ -510,11 +491,11 @@ class _CallbackServer(HTTPServer):
         while True:
             now = time.monotonic()
             match self.phase:
-                case _AwaitingStart() | _AwaitingPick() if now >= start_deadline:
+                case _AwaitingStart() if now >= start_deadline:
                     return _BrowserNotReached()
-                case _AwaitingStart() | _AwaitingPick():
+                case _AwaitingStart():
                     until = min(deadline, start_deadline)
-                case _Picking() | _Started():
+                case _Started():
                     until = deadline
                 case _CodeReceived() | _AuthorizationRefused() | _StartedTwice() as finished:
                     return finished
@@ -522,9 +503,6 @@ class _CallbackServer(HTTPServer):
                 return _CallbackTimedOut()
             self.timeout = until - now
             self.handle_request()
-
-
-_MAX_FORM_BYTES = 16384
 
 
 class _CallbackHandler(BaseHTTPRequestHandler):
@@ -535,52 +513,16 @@ class _CallbackHandler(BaseHTTPRequestHandler):
         target = urlsplit(self.path)
         query = parse_qs(target.query)
         match (target.path, self.server.phase):
-            case ("/start", _AwaitingStart(scopes=scopes)) if self._nonce_matches(query):
-                self.server.phase = _Started(scopes=scopes)
-                self._redirect(302, self.server.authorize_url(scopes))
-            case ("/start", _AwaitingPick() as pick) if self._nonce_matches(query):
-                nonce = secrets.token_urlsafe(32)
-                self.server.phase = _Picking(pick=pick, nonce=nonce)
-                self._page(ScopeForm(nonce=nonce, offered=pick.offered, refused=False))
-            case ("/start", _Picking() | _Started()) if self._nonce_matches(query):
+            case ("/start", _AwaitingStart()) if self._nonce_matches(query):
+                self.server.phase = _Started()
+                self._redirect(self.server.authorize_url())
+            case ("/start", _Started()) if self._nonce_matches(query):
                 self.server.phase = _StartedTwice()
                 self._page("link_used")
-            case ("/callback", _Started(scopes=scopes)):
-                self._callback(query, scopes)
+            case ("/callback", _Started()):
+                self._callback(query)
             case _:
                 self._page("not_found")
-
-    def do_POST(self) -> None:
-        form = self._form()
-        match (urlsplit(self.path).path, self.server.phase):
-            case (_login_page.SCOPES_PATH, _Picking(pick=pick, nonce=nonce)) if (
-                form is not None and _matches(_single(form, "n"), nonce)
-            ):
-                try:
-                    scopes = pick.choose(form.get("scope", []))
-                except ConfigurationError:
-                    self._page(ScopeForm(nonce=nonce, offered=pick.offered, refused=True))
-                    return
-                self.server.phase = _Started(scopes=scopes)
-                self._redirect(303, self.server.authorize_url(scopes))
-            case (_login_page.SCOPES_PATH, _Started()):
-                self._page("link_used")
-            case _:
-                self._page("not_found")
-
-    def _form(self) -> dict[str, list[str]] | None:
-        if self.headers.get_content_type() != "application/x-www-form-urlencoded":
-            return None
-        try:
-            length = int(self.headers.get("Content-Length", ""))
-        except ValueError:
-            return None
-        if not 0 <= length <= _MAX_FORM_BYTES:
-            return None
-        try:
-            return parse_qs(self.rfile.read(length).decode())
-        except UnicodeDecodeError:
-            return None
 
     def log_message(self, format: str, *args: object) -> None:
         return
@@ -588,28 +530,26 @@ class _CallbackHandler(BaseHTTPRequestHandler):
     def _nonce_matches(self, query: dict[str, list[str]]) -> bool:
         return _matches(_single(query, "n"), self.server.expected_nonce)
 
-    def _callback(self, query: dict[str, list[str]], scopes: tuple[str, ...]) -> None:
+    def _callback(self, query: dict[str, list[str]]) -> None:
         match _parse_callback(query, self.server.authorize.state):
             case _StateMismatch():
                 self._page("other_login")
             case SecretStr() as code:
-                self.server.phase = _CodeReceived(code=code, scopes=scopes)
+                self.server.phase = _CodeReceived(code=code)
                 self._page("logged_in")
             case OAuthError() as error:
                 self.server.phase = _AuthorizationRefused(error=error)
                 self._page("login_failed")
 
-    def _redirect(self, status: int, location: str) -> None:
-        self._start(status, length=0)
+    def _redirect(self, location: str) -> None:
+        self._start(302, length=0)
         self.send_header("Location", location)
         self.end_headers()
 
-    def _page(self, view: Outcome | ScopeForm) -> None:
-        page = login_page(view)
+    def _page(self, outcome: Outcome) -> None:
+        page = login_page(outcome)
         self._start(page.status, length=len(page.body))
         self.send_header("Content-Type", "text/html; charset=utf-8")
-        # No form-action: browsers apply it to every redirect after the POST, and the sign-in
-        # redirects on to the deployment's identity provider.
         self.send_header("Content-Security-Policy", CONTENT_SECURITY_POLICY)
         self.end_headers()
         self.wfile.write(page.body)
@@ -652,23 +592,18 @@ def _device_flow(
     http: httpx2.Client,
     config: AuthConfig,
     provider: ProviderMetadata,
-    first: _Unstarted,
+    requested: tuple[str, ...],
     output: Callable[[Notice], None],
-) -> _Authorized:
+) -> _SignedIn:
     endpoint = provider.device_authorization_endpoint
     if endpoint is None:
         raise LoginError(f"{config.issuer} does not offer device login; log in with a browser.")
-    match first:
-        case _AwaitingStart(scopes=scopes):
-            pass
-        case _AwaitingPick() as pick:
-            scopes = pick.choose(pick.ask(pick.offered))
     authorization = post_oauth(
         http,
         endpoint,
         {
             "client_id": config.client_id,
-            "scope": _scope_parameter(scopes),
+            "scope": _scope_parameter(requested),
             "audience": config.audience,
         },
         DeviceAuthorization,
@@ -690,6 +625,7 @@ def _device_flow(
             expires_at=datetime.now(UTC) + timedelta(seconds=authorization.expires_in),
         )
     )
+    expired = LoginTimedOut(seconds=authorization.expires_in)
     deadline = time.monotonic() + authorization.expires_in
     interval = authorization.interval
     form = {
@@ -701,25 +637,21 @@ def _device_flow(
         time.sleep(interval)
         match post_oauth(http, provider.token_endpoint, form, TokenResponse):
             case TokenResponse() as token:
-                return _Authorized(token=token, scopes=scopes)
+                return token
             case OAuthError(error="authorization_pending" | "slow_down") if (
                 time.monotonic() >= deadline
             ):
-                raise _device_expired()
+                return expired
             case OAuthError(error="authorization_pending"):
                 continue
             case OAuthError(error="slow_down"):
                 interval += _SLOW_DOWN_SECONDS
-            case OAuthError(error="access_denied"):
-                raise LoginError("The login was denied in the browser.")
+            case OAuthError(error="access_denied", error_description=reason):
+                return LoginDenied(reason=reason)
             case OAuthError(error="expired_token"):
-                raise _device_expired()
+                return expired
             case OAuthError() as error:
                 raise LoginError(f"The device login failed: {error.describe()}.")
-
-
-def _device_expired() -> LoginError:
-    return LoginError("The device code expired before the login was confirmed. Log in again.")
 
 
 def _revoke(removed: list[RemovedLogin]) -> list[LoggedOut]:

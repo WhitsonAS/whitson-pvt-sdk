@@ -24,9 +24,10 @@ wpvt auth login --url https://<your deployment>
 wpvt auth status                                # check the login
 ```
 
-`wpvt` must be on the `PATH` that Claude Code or Codex starts with. For a read-only connection,
-press "Read only" on the scope page `wpvt auth login --url https://<your deployment>` shows, or
-pass `--scope read`; the server then offers only the tools those scopes allow.
+`wpvt` must be on the `PATH` that Claude Code or Codex starts with. After you sign in, the page
+that opens lets you choose what wpvt can do; write access is off unless you turn it on. For a
+read-only connection, leave only the read access on there, or pass `--scope read`; the server
+then offers only the tools that access allows.
 
 ## Claude Code
 
@@ -77,8 +78,8 @@ codex mcp add wpvt -- wpvt mcp
 - **No deployment URL configured, or the login is no longer valid.** Run
   `wpvt auth login --url https://<your deployment>` in your own terminal, then restart the server
   (`/mcp` in Claude Code, a new session in Codex). An agent never runs the login for you.
-- **A tool is refused with "sign in again and approve the scope".** The login was made with
-  fewer scopes; run `wpvt auth login` again and keep that scope ticked (or name it with
-  `--scope`), then restart the server.
+- **A tool is refused with "sign in again and approve the scope".** The login holds less
+  access; run `wpvt auth login` again and allow that access on the page that opens after you
+  sign in (and include it in `--scope` if you pass any), then restart the server.
 - **The server refuses an API token.** MCP needs a `wpvt auth login`; unset `WHITSON_PVT_TOKEN`
   in the host's environment.

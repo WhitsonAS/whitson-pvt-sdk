@@ -308,12 +308,21 @@ $ wpvt auth login --url https://example.pvt.whitson.com
 Opened a browser to log in. If it did not open, visit:
 http://127.0.0.1:52817/start?n=...
 Logged in to https://example.pvt.whitson.com as Ada Lovelace <ada@example.com> (role: project_editor). This login is now the default.
+Granted access:
+  Read       regions, wells, samples, projects, fluid-models, reports
+  Calculate  calculations
+  Feedback   feedback
+Not granted: regions:write, wells:write, samples:write, imports:write (not allowed during sign-in, or not allowed by your role).
+To get write access, run `wpvt auth login` again and allow it on the page that opens after you sign in, where you choose what wpvt can do; it is offered only when your role allows it.
 
 $ wpvt auth status
 Deployment: https://example.pvt.whitson.com
 Credential: stored login (wpvt auth login)
 Identity:   Ada Lovelace <ada@example.com> (role: project_editor)
-Scopes:     read:data, write:data
+Access:
+  Read       regions, wells, samples, projects, fluid-models, reports
+  Calculate  calculations
+  Feedback   feedback
 
 $ wpvt auth logout
 Logged out of https://example.pvt.whitson.com; the refresh token was revoked.
@@ -352,27 +361,31 @@ Logged out of https://example.pvt.whitson.com; the refresh token was revoked.
   stored and the previous default stays. A deployment accepts a login only while a sign-in to
   its web app has confirmed your role in the last 30 days; otherwise it refuses the login and
   says so, and signing in to the web app, not logging in again, fixes it.
-  Before signing in, the login asks which of the scopes the deployment offers
-  (`/external/v2/auth/config`) to request, all of them ticked, so continuing requests them all.
-  In the browser the one-time link first shows a page on the listener with a checkbox for each
-  offered scope, grouped into read, calculations and other actions, and write, plus a "Read
-  only" button. The page posts back to the listener with a one-time value only that page carries
-  (a wrong, missing or reused one is refused, as is a choice with no scope or a scope the
-  deployment does not offer), and the listener then sends the browser to the login server with
-  the scopes kept; the usual timeout covers the page. With a code the scopes are fixed before
-  the code is requested, so at a terminal they are listed there instead (numbers or names, Enter
-  for all). Without a terminal nothing is asked and every offered scope is requested.
-  `offline_access` is always requested too, for the refresh token. `--scope` (repeatable)
-  requests only the scopes named and asks nothing, and `--scope read` every `*:read` scope, for
-  example a read-only login for `wpvt mcp` in a script: `wpvt auth login --scope read`. A scope
-  the deployment does not offer is refused before the browser opens, with the list of valid
-  ones. The login server can leave scopes out of the token, and your role can still narrow what
-  the token holds (write scopes need an editor role); the login then names the scopes not
-  granted, each group under its cause (`not_granted.by_server` and `not_granted.by_role` with
-  `--json`). Renewing the login keeps its scopes; to change them, log in again.
+  The login requests every scope the deployment offers (`/external/v2/auth/config`), plus
+  `offline_access` for the refresh token, and goes straight to the login server; nothing is
+  asked before you sign in. `--scope` (repeatable) is an upper bound: it requests only the
+  scopes named, and `--scope read` every `*:read` scope, for example for an agent that only
+  reads: `wpvt auth login --scope read`. A scope the deployment does not offer is refused before
+  the browser opens, with the list of valid ones. After you sign in, the deployment shows a page
+  where you choose what wpvt can do ("Choose what this application can do"): it offers only
+  what you requested and your role can hold, with write access off until you turn it on, and
+  the login gets only what you allow there. With a code, that page opens in the browser where
+  you confirm the code. The login then prints the granted access grouped as read, calculate,
+  feedback and write, and names any requested scope that was not granted, with the reason
+  "not allowed during sign-in, or not allowed by your role" (wpvt cannot tell which); when
+  write access is among them, it says to log in again and allow it on that page (`granted` and
+  `not_granted` with `--json`). A deployment that cannot show the page grants no write access,
+  and the login reports that the same way. Cancelling on the page denies the login: the
+  command fails (exit 3) with the reason the login server gives, such as "The login was denied:
+  You cancelled the sign-in. Nothing was stored.", and the previous login stays. A login not
+  finished in time, also when the page was left open or never appeared, fails the same way
+  and stores nothing: the browser login waits 300 s after the browser reached the listener, a
+  code lasts until it expires. The login stores the scopes granted; renewing it sends no
+  scope, so it keeps exactly that grant. To change it, log in again.
 - `wpvt auth status [--url URL]` shows the deployment, the credential in use and where it
-  came from (`WHITSON_PVT_TOKEN` or the stored login), and the identity, role and scopes the
-  API reports: the API token's name for an API token, and "legacy client <subject>, full
+  came from (`WHITSON_PVT_TOKEN` or the stored login), and the identity, role and access the
+  API reports for that credential, grouped as in the login (for a stored login, what was
+  granted at its last sign-in, within what the role allows): the API token's name for an API token, and "legacy client <subject>, full
   access" for a legacy client. It never prints a token. When the deployment refuses the stored
   login, it shows the deployment's reason, and suggests `wpvt auth login` only when there is none.
 - `wpvt auth logout [--url URL | --all]` removes stored logins and revokes their refresh
@@ -578,14 +591,18 @@ confirmed at a terminal. In Python, pass `confirm=`, a function that receives a 
 whenever `foreign_audience` is set. Without it, such a login raises `ConfigurationError`. A login
 that needs no question needs no `confirm=`.
 
-`login()` takes `scopes=`, `AllScopes()` (the default), `ChosenScopes(names={...})` or
-`PickScopes(ask=...)` from `whitson_pvt_sdk.login`, where the name `READ_SCOPES` (`"read"`)
-stands for every `*:read` scope; an unknown name raises `ConfigurationError` before any sign-in
-starts. `wpvt auth login` passes `PickScopes` at a terminal, `AllScopes` without one and
-`ChosenScopes` for `--scope`. With `PickScopes`, a `BrowserLogin` shows the scope page described
-above, and a `DeviceLogin` (also the one a `BrowserLogin` falls back to) calls `ask` with the
-offered scopes before requesting the code; it returns the names to request (an empty answer
-raises `ConfigurationError`).
+`login()` takes `scopes=`, `AllScopes()` (the default) or `ChosenScopes(names={...})` from
+`whitson_pvt_sdk.login`, where the name `READ_SCOPES` (`"read"`) stands for every `*:read`
+scope; an unknown name raises `ConfigurationError` before any sign-in starts. `wpvt auth login`
+passes `ChosenScopes` for `--scope` and `AllScopes` otherwise. What the person allows after
+signing in is decided on the deployment's page, not by the SDK.
+
+`login()` returns the result of `verify=` (below), or, when the sign-in did not finish, one of
+two values from `whitson_pvt_sdk.login`, and stores nothing then: `LoginDenied(reason=...)`
+when the login server denied it (`access_denied`, such as a person cancelling on the page
+after sign-in; `reason` is the server's description or `None`), and
+`LoginTimedOut(seconds=...)` when the browser login's timeout or the device code ran out.
+Match on all three.
 
 The method is `DeviceLogin()` or `BrowserLogin(open_browser=...)`, where `open_browser` gets
 the one-time link and returns `BrowserOpened()` or `NoBrowser(reason=...)`; on `NoBrowser`, or
@@ -596,7 +613,9 @@ receives progress as `Notice`: a line of text, or a `DeviceCode` (`verification_
 sentence to show or pass on).
 
 `login()` also takes `verify=`, a function called with the new login before it is stored;
-`login()` returns its result. If it raises, nothing is stored, the new login's refresh token is
+`login()` returns its result. It receives `NewLogin`: the URL, the new access token as an
+`ApiToken`, the `requested` scopes and the `granted` ones, those of the requested scopes the
+token response's `scope` names (all of them when it names none). If it raises, nothing is stored, the new login's refresh token is
 revoked where the login server offers revocation (a warning on the `whitson_pvt_sdk` logger
 says when it could not be), and the previous default stays.
 `wpvt auth login` passes a check of `/external/v2/me`; a caller that wants no check passes

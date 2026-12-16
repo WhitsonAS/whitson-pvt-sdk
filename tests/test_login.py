@@ -1,15 +1,12 @@
 import base64
 import hashlib
-import html
 import itertools
 import re
 import socket
 import threading
-from typing import Literal
 from urllib.parse import urlencode, urlsplit
 
 import pytest
-from pydantic import BaseModel, ConfigDict
 
 from tests.conftest import (
     AUTHORIZE,
@@ -18,19 +15,16 @@ from tests.conftest import (
     ISSUER,
     PROVIDER,
     TOKEN_ENDPOINT,
-    PageResponse,
     active_login,
     auth_config,
     form,
     make_login,
     open_page,
-    post_form,
     query_params,
 )
 from whitson_pvt_sdk.errors import APIError, ConfigurationError, LoginError, SDKError
 from whitson_pvt_sdk.login import (
     CALLBACK_PORTS,
-    READ_SCOPES,
     AudienceChanged,
     BrowserLogin,
     BrowserOpened,
@@ -39,10 +33,11 @@ from whitson_pvt_sdk.login import (
     DeviceLogin,
     FirstUse,
     IssuerChanged,
+    LoginDenied,
+    LoginTimedOut,
     NewLogin,
     NoBrowser,
     Notice,
-    PickScopes,
     login,
 )
 
@@ -153,6 +148,7 @@ def test_browser_login_completes_through_the_loopback_callback(base_url, httpx2_
         assert not re.search(r"https?://", page.body)
     assert not any(verifier in message or "the-code" in message for message in messages)
     stored = active_login(store, base_url)
+    assert isinstance(new, NewLogin)
     assert new.credential.token == stored.access_token
     assert stored.access_token.get_secret_value() == "fresh-access"
     assert stored.audience == "https://dev.pvt.whitson.com/mcp"
@@ -183,10 +179,11 @@ def test_browser_callback_with_another_state_is_rejected(base_url, httpx2_mock, 
         )
 
     if then_valid:
-        assert attempt().credential.token == active_login(store, base_url).access_token
+        new = attempt()
+        assert isinstance(new, NewLogin)
+        assert new.credential.token == active_login(store, base_url).access_token
     else:
-        with pytest.raises(LoginError, match="Timed out"):
-            attempt()
+        assert attempt() == LoginTimedOut(seconds=2)
         assert store.get(base_url) is None
     visits.pop().join()
 
@@ -199,6 +196,49 @@ def test_browser_callback_with_another_state_is_rejected(base_url, httpx2_mock, 
     assert [form(request)["code"] for request in httpx2_mock.get_requests(url=TOKEN_ENDPOINT)] == (
         ["the-code"] if then_valid else []
     )
+
+
+@pytest.mark.parametrize(
+    ("error", "denied"),
+    [
+        ({"error": "access_denied", "error_description": "You cancelled the sign-in."}, True),
+        ({"error": "access_denied"}, True),
+        ({"error": "server_error", "error_description": "Try later"}, False),
+    ],
+    ids=["cancelled", "denied-without-reason", "other-error"],
+)
+@pytest.mark.usefixtures("authorization_server")
+def test_a_browser_login_refused_after_sign_in_stores_nothing(
+    base_url, httpx2_mock, store, store_login, error, denied
+):
+    previous = store_login(base_url, access="old-access", refresh="old-refresh")
+    responses, visits = [], []
+
+    def sign_in(authorize: str) -> list[str]:
+        query = query_params(authorize)
+        params = urlencode({**error, "state": query["state"]})
+        return [f"{query['redirect_uri']}?{params}"]
+
+    def open_browser(url: str) -> BrowserOpened:
+        visits.append(_browser_later(url, responses, sign_in))
+        return BrowserOpened()
+
+    try:
+        outcome: NewLogin | LoginDenied | LoginTimedOut | LoginError = login(
+            base_url, BrowserLogin(open_browser=open_browser, timeout=5), output=print, verify=_keep
+        )
+    except LoginError as refusal:
+        outcome = refusal
+    visits.pop().join()
+
+    if denied:
+        assert outcome == LoginDenied(reason=error.get("error_description"))
+    else:
+        assert isinstance(outcome, LoginError)
+        assert outcome.message == "The login was refused: server_error: Try later."
+    assert [response.outcome for response in responses] == [STARTED, (400, "Login failed")]
+    assert httpx2_mock.get_requests(url=TOKEN_ENDPOINT) == []
+    assert active_login(store, base_url) == previous
 
 
 @pytest.mark.parametrize(
@@ -238,7 +278,7 @@ def test_the_browser_gets_a_one_time_start_link_instead_of_the_login_page(
         return BrowserOpened()
 
     try:
-        outcome: NewLogin | LoginError = login(
+        outcome: NewLogin | LoginDenied | LoginTimedOut | LoginError = login(
             base_url,
             BrowserLogin(open_browser=open_browser, timeout=5),
             output=messages.append,
@@ -271,220 +311,6 @@ def test_the_browser_gets_a_one_time_start_link_instead_of_the_login_page(
         assert isinstance(outcome, LoginError)
         assert failure in outcome.message
         assert store.get(base_url) is None
-
-
-HOSTILE = 'x"><b>bold</b>:read'
-PICKER_SCOPES = ["regions:read", HOSTILE, "calculations:run", "regions:write"]
-
-
-@pytest.fixture
-def picker_server(base_url, httpx2_mock):
-    httpx2_mock.add_response(
-        url=f"{base_url}/external/v2/auth/config",
-        json=auth_config(scopes=PICKER_SCOPES),
-    )
-    httpx2_mock.add_response(url=DISCOVERY, json=PROVIDER)
-
-
-def _never_asked(_: tuple[str, ...]) -> list[str]:
-    raise AssertionError("the browser login picks on its page")
-
-
-class _Picker(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    nonce: str
-    checkboxes: list[str]
-    read_only: list[str]
-
-
-def _picker(page: PageResponse) -> _Picker:
-    def values(kind: str, part: str) -> list[str]:
-        found = re.findall(rf'type="{kind}" name="scope" value="([^"]*)"', part)
-        return [html.unescape(value) for value in found]
-
-    forms = page.body.split("</form>")
-    return _Picker(
-        nonce=re.findall(r'name="n" value="([^"]*)"', page.body)[0],
-        checkboxes=values("checkbox", forms[0]),
-        read_only=values("hidden", forms[1]),
-    )
-
-
-class _Submit(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    fields: list[tuple[str, str]]
-    method: Literal["GET", "POST"] = "POST"
-
-    def send(self, url: str) -> PageResponse:
-        match self.method:
-            case "GET":
-                return open_page(f"{url}?{urlencode(self.fields)}")
-            case "POST":
-                return post_form(url, self.fields)
-
-
-def _browse_picker(base_url, choose):
-    pages, visits = [], []
-
-    def browse(start_url: str) -> None:
-        picker = open_page(start_url)
-        pages.append(picker)
-        scopes_url = start_url.split("/start")[0] + "/scopes"
-        for submit in choose(_picker(picker)):
-            pages.append(submit.send(scopes_url))
-        query = query_params(next(page.location for page in pages if page.location))
-        pages.append(open_page(f"{query['redirect_uri']}?code=the-code&state={query['state']}"))
-
-    def open_browser(url: str) -> BrowserOpened:
-        if urlsplit(url).hostname == "127.0.0.1":
-            visits.append(threading.Thread(target=browse, args=(url,)))
-            visits[-1].start()
-        return BrowserOpened()
-
-    new = login(
-        base_url,
-        BrowserLogin(open_browser=open_browser, timeout=10),
-        output=print,
-        verify=_keep,
-        scopes=PickScopes(ask=_never_asked),
-    )
-    for visit in visits:
-        visit.join()
-    return new, pages
-
-
-@pytest.mark.parametrize(
-    ("submit", "requested"),
-    [
-        (
-            lambda picker: [
-                ("n", picker.nonce),
-                ("scope", "regions:read"),
-                ("scope", "calculations:run"),
-            ],
-            ("regions:read", "calculations:run"),
-        ),
-        (
-            lambda picker: [("n", picker.nonce), *(("scope", name) for name in picker.read_only)],
-            ("regions:read", HOSTILE),
-        ),
-    ],
-    ids=["subset", "read-only"],
-)
-@pytest.mark.usefixtures("picker_server")
-def test_the_browser_picker_signs_in_with_only_the_scopes_kept(
-    base_url, httpx2_mock, store, submit, requested
-):
-    httpx2_mock.add_response(method="POST", url=TOKEN_ENDPOINT, json=TOKENS)
-
-    new, pages = _browse_picker(base_url, lambda picker: [_Submit(fields=submit(picker))])
-
-    picker_page, chosen, callback = pages
-    assert picker_page.status == 200
-    assert _picker(picker_page).checkboxes == PICKER_SCOPES
-    assert _picker(picker_page).read_only == [READ_SCOPES]
-    assert HOSTILE not in picker_page.body
-    assert "<b>" not in picker_page.body
-    assert not re.search(r"https?://", picker_page.body)
-    assert (
-        picker_page.headers["Content-Security-Policy"],
-        picker_page.headers["Cache-Control"],
-        picker_page.headers["Referrer-Policy"],
-    ) == ("default-src 'none'; style-src 'unsafe-inline'", "no-store", "no-referrer")
-    assert chosen.status == 303
-    assert (chosen.location or "").startswith(f"{AUTHORIZE}?")
-    assert query_params(chosen.location or "")["scope"] == " ".join([*requested, "offline_access"])
-    assert callback.outcome == LOGGED_IN
-    assert new.scopes == active_login(store, base_url).scopes == requested
-
-
-CHOOSE_ACCESS = (400, "Choose access")
-
-
-@pytest.mark.parametrize(
-    ("attempt", "refusal"),
-    [
-        (lambda nonce: _Submit(fields=[("n", "x" + nonce), ("scope", "regions:read")]), NOT_FOUND),
-        (lambda nonce: _Submit(fields=[("scope", "regions:read")]), NOT_FOUND),
-        (
-            lambda nonce: _Submit(fields=[("n", nonce), ("n", nonce), ("scope", "regions:read")]),
-            NOT_FOUND,
-        ),
-        (
-            lambda nonce: _Submit(fields=[("n", nonce), ("scope", "regions:read")], method="GET"),
-            NOT_FOUND,
-        ),
-        (lambda nonce: _Submit(fields=[("n", nonce)]), CHOOSE_ACCESS),
-        (lambda nonce: _Submit(fields=[("n", nonce), ("scope", "admin:all")]), CHOOSE_ACCESS),
-    ],
-    ids=["wrong-nonce", "missing-nonce", "two-nonces", "get", "empty", "unknown-scope"],
-)
-@pytest.mark.usefixtures("picker_server")
-def test_the_picker_accepts_one_post_with_this_logins_nonce_and_a_scope(
-    base_url, httpx2_mock, store, attempt, refusal
-):
-    httpx2_mock.add_response(method="POST", url=TOKEN_ENDPOINT, json=TOKENS)
-    nonces = []
-
-    def choose(picker: _Picker) -> list[_Submit]:
-        nonces.append(picker.nonce)
-        valid = _Submit(fields=[("n", picker.nonce), ("scope", "regions:write")])
-        return [attempt(picker.nonce), valid, valid]
-
-    new, pages = _browse_picker(base_url, choose)
-
-    _, refused, chosen, reused, callback = pages
-    assert refused.outcome == refusal
-    if refusal == CHOOSE_ACCESS:
-        assert "Choose at least one scope." in refused.body
-        assert _picker(refused).nonce == nonces[0]
-    assert chosen.status == 303
-    assert query_params(chosen.location or "")["scope"] == "regions:write offline_access"
-    assert reused.outcome == (400, "Link already used")
-    assert callback.outcome == LOGGED_IN
-    assert new.scopes == active_login(store, base_url).scopes == ("regions:write",)
-
-
-@pytest.mark.parametrize(
-    ("answer", "requested"),
-    [
-        (["regions:write", "calculations:run"], "calculations:run regions:write offline_access"),
-        (["read"], f"regions:read {HOSTILE} offline_access"),
-        ([], None),
-    ],
-    ids=["names", "read-shorthand", "nothing"],
-)
-@pytest.mark.usefixtures("picker_server")
-def test_device_login_asks_for_the_scopes_before_requesting_the_code(
-    base_url, httpx2_mock, monkeypatch, store, answer, requested
-):
-    monkeypatch.setattr("whitson_pvt_sdk.login.time.sleep", lambda _: None)
-    asked = []
-
-    def ask(offered: tuple[str, ...]) -> list[str]:
-        asked.append(offered)
-        return answer
-
-    def attempt() -> NewLogin:
-        return login(
-            base_url, DeviceLogin(), output=print, verify=_keep, scopes=PickScopes(ask=ask)
-        )
-
-    if requested is None:
-        with pytest.raises(ConfigurationError, match="No scope was chosen"):
-            attempt()
-        assert httpx2_mock.get_requests(url=DEVICE_ENDPOINT) == []
-    else:
-        httpx2_mock.add_response(method="POST", url=DEVICE_ENDPOINT, json=DEVICE_AUTHORIZATION)
-        httpx2_mock.add_response(method="POST", url=TOKEN_ENDPOINT, json=TOKENS)
-        attempt()
-        assert form(httpx2_mock.get_requests(url=DEVICE_ENDPOINT)[0])["scope"] == requested
-        assert " ".join(active_login(store, base_url).scopes) == requested.removesuffix(
-            " offline_access"
-        )
-    assert asked == [tuple(PICKER_SCOPES)]
 
 
 @pytest.mark.parametrize(
@@ -1089,24 +915,25 @@ class FakeClock:
 
 PENDING = {"status_code": 403, "json": {"error": "authorization_pending"}}
 SLOW_DOWN = {"status_code": 429, "json": {"error": "slow_down"}}
-DENIED = {"status_code": 403, "json": {"error": "access_denied"}}
+CANCELLED = "You cancelled the sign-in."
+DENIED = {"status_code": 403, "json": {"error": "access_denied", "error_description": CANCELLED}}
 EXPIRED = {"status_code": 400, "json": {"error": "expired_token"}}
 GRANTED = {"json": TOKENS}
 
 
 @pytest.mark.parametrize(
-    ("expires_in", "polls", "sleeps", "error"),
+    ("expires_in", "polls", "sleeps", "unfinished"),
     [
         (600, [PENDING, SLOW_DOWN, GRANTED], [5, 5, 10], None),
-        (600, [PENDING, DENIED], [5, 5], "denied"),
-        (600, [PENDING, EXPIRED], [5, 5], "expired"),
-        (12, [PENDING, PENDING, PENDING], [5, 5, 5], "expired"),
+        (600, [PENDING, DENIED], [5, 5], LoginDenied(reason=CANCELLED)),
+        (600, [PENDING, EXPIRED], [5, 5], LoginTimedOut(seconds=600)),
+        (12, [PENDING, PENDING, PENDING], [5, 5, 5], LoginTimedOut(seconds=12)),
     ],
     ids=["pending-slow-down-granted", "denied", "expired", "expired-locally"],
 )
 @pytest.mark.usefixtures("authorization_server")
 def test_device_login_polls_at_the_server_interval(
-    base_url, httpx2_mock, monkeypatch, store, expires_in, polls, sleeps, error
+    base_url, httpx2_mock, monkeypatch, store, expires_in, polls, sleeps, unfinished
 ):
     clock = FakeClock()
     monkeypatch.setattr("whitson_pvt_sdk.login.time.monotonic", clock.monotonic)
@@ -1126,13 +953,14 @@ def test_device_login_polls_at_the_server_interval(
         httpx2_mock.add_response(method="POST", url=TOKEN_ENDPOINT, **poll)
     messages = []
 
-    if error is None:
-        login(base_url, DeviceLogin(), output=messages.append, verify=_keep)
+    outcome = login(base_url, DeviceLogin(), output=messages.append, verify=_keep)
+
+    if unfinished is None:
+        assert isinstance(outcome, NewLogin)
         assert active_login(store, base_url).refresh_token.get_secret_value() == "fresh-refresh"
         assert store.default_url() == base_url
     else:
-        with pytest.raises(LoginError, match=error):
-            login(base_url, DeviceLogin(), output=messages.append, verify=_keep)
+        assert outcome == unfinished
         assert store.get(base_url) is None
 
     assert clock.sleeps == sleeps
@@ -1199,23 +1027,25 @@ def test_browser_login_listens_on_the_first_free_registered_port(base_url, busy)
         return BrowserOpened()
 
     try:
-        with pytest.raises(LoginError) as failure:
-            login(
-                base_url,
-                BrowserLogin(open_browser=open_browser, timeout=0.1),
-                output=print,
-                verify=_keep,
-            )
+        outcome: NewLogin | LoginDenied | LoginTimedOut | LoginError = login(
+            base_url,
+            BrowserLogin(open_browser=open_browser, timeout=0.1),
+            output=print,
+            verify=_keep,
+        )
+    except LoginError as refusal:
+        outcome = refusal
     finally:
         for listener in occupied:
             listener.close()
 
     if busy == len(CALLBACK_PORTS):
         assert ports == []
-        assert all(str(port) in failure.value.message for port in CALLBACK_PORTS)
+        assert isinstance(outcome, LoginError)
+        assert all(str(port) in outcome.message for port in CALLBACK_PORTS)
     else:
         assert ports == [CALLBACK_PORTS[1]]
-        assert "Timed out" in failure.value.message
+        assert outcome == LoginTimedOut(seconds=1)
 
 
 LOCAL_NAME = "mcp.api.pvt.localhost"

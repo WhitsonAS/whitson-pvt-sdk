@@ -1,9 +1,8 @@
 import os
-import re
 import sys
 import webbrowser
 from functools import partial
-from typing import Annotated, Literal
+from typing import Annotated, Literal, get_args
 
 import typer
 from pydantic import BaseModel, computed_field
@@ -33,11 +32,12 @@ from whitson_pvt_sdk.login import (
     DeviceCode,
     DeviceLogin,
     LoggedOut,
+    LoginDenied,
     LoginMethod,
+    LoginTimedOut,
     NewLogin,
     NoBrowser,
     Notice,
-    PickScopes,
     ScopeChoice,
     login,
     logout,
@@ -66,15 +66,11 @@ UrlOption = Annotated[
 ]
 
 
-class NotGranted(BaseModel):
-    by_server: list[str]
-    by_role: list[str]
-
-
 class LoginReport(BaseModel):
     url: str
     identity: Identity
-    not_granted: NotGranted
+    granted: list[str]
+    not_granted: list[str]
 
 
 class CredentialReport(BaseModel):
@@ -141,11 +137,11 @@ def login_command(
         list[str] | None,
         typer.Option(
             "--scope",
-            help=f'Request only this scope; repeat for more. "{READ_SCOPES}" stands for every '
-            "*:read scope. Without it, the scopes are chosen before signing in, all of them "
-            "ticked: on a page in the browser, or at the terminal when logging in with a code; "
-            "without a terminal every scope the deployment offers is requested. offline_access "
-            "is always requested. Your role can still narrow what is granted.",
+            help=f'Request at most this scope; repeat for more. "{READ_SCOPES}" stands for every '
+            "*:read scope. Without it, every scope the deployment offers is requested. The page "
+            "that opens after you sign in, where you choose what wpvt can do, offers what you "
+            "requested and your role allows, with write access off until you turn it on; the "
+            "login gets only what you allow on that page. offline_access is always requested.",
         ),
     ] = None,
     json_output: JsonOption = False,
@@ -156,12 +152,7 @@ def login_command(
             raise ConfigurationError("--trust-host applies only to a URL given with --url.")
         target = resolve_base_url(url).url
         interactive = sys.stdin.isatty() and sys.stderr.isatty()
-        if scope:
-            scopes: ScopeChoice = ChosenScopes(names=frozenset(scope))
-        elif interactive:
-            scopes = PickScopes(ask=_ask_at_terminal)
-        else:
-            scopes = AllScopes()
+        scopes: ScopeChoice = ChosenScopes(names=frozenset(scope)) if scope else AllScopes()
 
         def confirm(confirmation: Confirmation) -> bool:
             note(confirmation.describe())
@@ -202,7 +193,7 @@ def login_command(
                 case str():
                     note(notice)
 
-        report = login(
+        match login(
             target,
             method,
             output=show,
@@ -210,7 +201,22 @@ def login_command(
             scopes=scopes,
             confirm=confirm,
             trust_host=trust_host,
-        )
+        ):
+            case LoginReport() as report:
+                pass
+            case LoginDenied(reason=str() as reason) if reason.strip(" ."):
+                raise LoginError(
+                    f"The login was denied: {reason.strip().rstrip('.')}. Nothing was stored."
+                )
+            case LoginDenied():
+                raise LoginError("The login was denied. Nothing was stored.")
+            case LoginTimedOut(seconds=seconds):
+                raise LoginError(
+                    f"The login timed out after {seconds} s; nothing was stored. Run "
+                    "`wpvt auth login` again and finish signing in, including the page where you "
+                    "choose what wpvt can do, within that time. If that page did not appear after "
+                    f"you signed in, ask the administrator of {target}."
+                )
         if TOKEN_ENV_VAR in os.environ:
             note(
                 f"{TOKEN_ENV_VAR} is set: commands given a URL (--url or {URL_ENV_VAR}) use it "
@@ -220,7 +226,7 @@ def login_command(
         emit(
             report,
             f"Logged in to {report.url} as {_who(report.identity)}. This login is now the default."
-            + _narrower(report),
+            + _granted(report),
             json_output=json_output,
         )
 
@@ -240,7 +246,7 @@ def status_command(url: UrlOption = None, json_output: JsonOption = False) -> No
                     f"Deployment: {target}",
                     f"Credential: {_describe(credential)}",
                     f"Identity:   {_who(identity)}",
-                    f"Scopes:     {_scopes(identity)}",
+                    *_access(identity),
                 ]
             ),
             json_output=json_output,
@@ -304,32 +310,14 @@ def _open_browser(url: str) -> BrowserOpened | NoBrowser:
     return BrowserOpened() if opened else NoBrowser(reason="No browser could be started")
 
 
-def _ask_at_terminal(offered: tuple[str, ...]) -> list[str]:
-    note("\n".join(f"{number:>3}. {name}" for number, name in enumerate(offered, start=1)))
-    answer: str = typer.prompt(
-        f'Scopes to request: numbers or names, "{READ_SCOPES}" for every *:read scope; '
-        "Enter for all",
-        default="",
-        show_default=False,
-        err=True,
-    )
-    words = [word for word in re.split(r"[\s,]+", answer) if word]
-    if not words:
-        return list(offered)
-    return [
-        offered[int(word) - 1] if word.isdecimal() and 1 <= int(word) <= len(offered) else word
-        for word in words
-    ]
-
-
 def _login_report(new: NewLogin, *, email: str | None) -> LoginReport:
     identity = _identity(new.credential, new.url, None)
     match identity:
         case ApiTokenIdentity() | UserTokenIdentity():
-            by_role = [scope for scope in new.granted if scope not in identity.scopes]
+            granted = [scope for scope in new.granted if scope in identity.scopes]
             account = (identity.email or "").strip().casefold()
         case LegacyClientIdentity():
-            by_role = []
+            granted = list(new.granted)
             account = None
     if email is not None and account != email.casefold():
         raise LoginError(
@@ -339,28 +327,54 @@ def _login_report(new: NewLogin, *, email: str | None) -> LoginReport:
     return LoginReport(
         url=new.url,
         identity=identity,
-        not_granted=NotGranted(
-            by_server=[scope for scope in new.scopes if scope not in new.granted],
-            by_role=by_role,
-        ),
+        granted=granted,
+        not_granted=[scope for scope in new.requested if scope not in granted],
     )
 
 
-def _narrower(report: LoginReport) -> str:
-    missing = report.not_granted
-    lines = []
-    if missing.by_server:
+def _granted(report: LoginReport) -> str:
+    grouped = _grouped(report.granted)
+    lines = ["Granted access:", *grouped] if grouped else ["Granted access: none"]
+    if report.not_granted:
         lines.append(
-            f"Not granted by the login server: {', '.join(missing.by_server)}. It left them out "
-            "of the token, so logging in again does not add them; ask the administrator of "
-            f"{report.url} about them."
+            f"Not granted: {', '.join(report.not_granted)} (not allowed during sign-in, or not "
+            "allowed by your role)."
         )
-    if missing.by_role:
+    if any(_kind(scope)[0] == "Write" for scope in report.not_granted):
         lines.append(
-            f"Not granted: {', '.join(missing.by_role)}. Your role on {report.url} does not "
-            "allow them, so logging in again does not add them."
+            "To get write access, run `wpvt auth login` again and allow it on the page that "
+            "opens after you sign in, where you choose what wpvt can do; it is offered only when "
+            "your role allows it."
         )
     return "".join(f"\n{line}" for line in lines)
+
+
+_Group = Literal["Read", "Calculate", "Feedback", "Write", "Other"]
+
+
+def _kind(scope: str) -> tuple[_Group, str]:
+    resource, _, action = scope.partition(":")
+    match (resource, action):
+        case ("feedback", "write"):
+            return "Feedback", resource
+        case (_, "read"):
+            return "Read", resource
+        case (_, "run"):
+            return "Calculate", resource
+        case (_, "write"):
+            return "Write", resource
+        case _:
+            return "Other", scope
+
+
+def _grouped(scopes: list[str]) -> list[str]:
+    groups: dict[_Group, list[str]] = {}
+    for scope in scopes:
+        group, name = _kind(scope)
+        groups.setdefault(group, []).append(name)
+    return [
+        f"  {group:<10} {', '.join(groups[group])}" for group in get_args(_Group) if group in groups
+    ]
 
 
 def _identity(
@@ -403,12 +417,13 @@ def _person(identity: ApiTokenIdentity | UserTokenIdentity) -> str:
     return f"{identity.name or f'user {identity.user_id}'}{email} (role: {identity.role})"
 
 
-def _scopes(identity: Identity) -> str:
+def _access(identity: Identity) -> list[str]:
     match identity:
         case ApiTokenIdentity() | UserTokenIdentity():
-            return ", ".join(identity.scopes) or "(none)"
+            grouped = _grouped(identity.scopes)
+            return ["Access:", *grouped] if grouped else ["Access:     none"]
         case LegacyClientIdentity():
-            return "all (legacy client)"
+            return ["Access:     all (legacy client)"]
 
 
 def _describe(credential: CredentialReport) -> str:
