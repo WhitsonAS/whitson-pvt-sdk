@@ -68,9 +68,17 @@ prepare-release version='': test lint ty publish-check
 release-notes version='':
     uv run python scripts/release_notes.py {{quote(version)}}
 
+# Create the GitHub release; it is not marked Latest below the Latest release's major version.
+[positional-arguments]
 github-release version target='HEAD':
-    uv run python scripts/release_notes.py {{quote(version)}} > /tmp/whitson-pvt-sdk-release-notes.md
-    gh release create v{{quote(version)}} --target {{quote(target)}} --title v{{quote(version)}} --notes-file /tmp/whitson-pvt-sdk-release-notes.md
+    #!/usr/bin/env bash
+    set -euo pipefail
+    latest_tag="$(gh release view --json tagName --jq .tagName)"
+    latest_major="${latest_tag#v}"
+    latest=true
+    if [ "${1%%.*}" -lt "${latest_major%%.*}" ]; then latest=false; fi
+    uv run python scripts/release_notes.py "$1" > /tmp/whitson-pvt-sdk-release-notes.md
+    gh release create "v$1" --target "$2" --title "v$1" --latest="${latest}" --notes-file /tmp/whitson-pvt-sdk-release-notes.md
 
 # Dispatch the GitHub release workflow; CI bumps, validates, tags, releases, and publishes.
 release version ref=`git branch --show-current`:
