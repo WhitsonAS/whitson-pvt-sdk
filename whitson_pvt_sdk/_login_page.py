@@ -1,4 +1,4 @@
-from typing import Literal
+from typing import Literal, assert_never
 from urllib.parse import urlencode
 
 from pydantic import BaseModel, ConfigDict
@@ -93,6 +93,8 @@ def login_answer(outcome: Outcome, result_url: str | None) -> Page | Redirect:
             result = "failed"
         case "link_used" | "other_login" | "not_found":
             return _page(outcome)
+        case _:
+            assert_never(outcome)
     if result_url is None:
         return _page(outcome)
     return Redirect(location=f"{result_url}?{urlencode({'result': result})}")

@@ -2,7 +2,7 @@ import os
 import sys
 import webbrowser
 from functools import partial
-from typing import Annotated, Literal, get_args
+from typing import Annotated, Literal, assert_never, get_args
 
 import typer
 from pydantic import BaseModel, ConfigDict, computed_field
@@ -228,6 +228,8 @@ def login_command(
                         # Before the note, which redraws the running spinner below it.
                         wait("Requesting a code")
                         note(linked(notice.message))
+                    case _:
+                        assert_never(notice)
 
             outcome = login(
                 target,

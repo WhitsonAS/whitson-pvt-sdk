@@ -106,7 +106,7 @@ class DeviceAuthorization(BaseModel):
 
 
 def oauth_client() -> httpx2.Client:
-    # A redirect must not move /auth/config, and with it the result page, off the trusted origin.
+    # A 3xx must not replace the deployment's /auth/config (issuer, client) with another origin's.
     return httpx2.Client(timeout=HTTP_TIMEOUT_SECONDS, follow_redirects=False)
 
 

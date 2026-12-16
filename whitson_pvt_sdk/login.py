@@ -11,7 +11,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from functools import cache
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from typing import Literal, TypeVar
+from typing import Literal, TypeVar, assert_never
 from urllib.parse import parse_qs, urlsplit
 
 import httpx2
@@ -573,7 +573,7 @@ class _CallbackHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def _answer(self, outcome: Outcome) -> None:
-        match login_answer(outcome, self.server.result_url):
+        match answer := login_answer(outcome, self.server.result_url):
             case Redirect(location=location):
                 self._redirect(location)
             case Page() as page:
@@ -582,6 +582,8 @@ class _CallbackHandler(BaseHTTPRequestHandler):
                 self.send_header("Content-Security-Policy", page.content_security_policy)
                 self.end_headers()
                 self.wfile.write(page.body)
+            case _:
+                assert_never(answer)
 
     def _start(self, status: int, *, length: int) -> None:
         self.send_response(status)

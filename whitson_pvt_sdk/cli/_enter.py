@@ -4,6 +4,7 @@ import sys
 import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from typing import assert_never
 
 from pydantic import BaseModel, ConfigDict
 
@@ -52,17 +53,22 @@ def offering(
                 def open_on_enter() -> None:
                     if not _enter_pressed(stop):
                         return
-                    match open_browser(code.link):
+                    opened: BrowserOpened | NoBrowser = open_browser(code.link)
+                    match opened:
                         case BrowserOpened():
                             pass
                         case NoBrowser(reason=reason):
                             note(styled(f"{reason}; open the link on any device.", "warning"))
+                        case _:
+                            assert_never(opened)
                     if not stop.is_set():
                         then()
 
                 watcher = threading.Thread(target=open_on_enter, name="wpvt-enter", daemon=True)
                 watcher.start()
                 watchers.append(watcher)
+            case _:
+                assert_never(offer)
 
     try:
         yield offer_link

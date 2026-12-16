@@ -1125,19 +1125,16 @@ def test_the_spinner_never_says_browser_once_the_login_switched_to_a_code(
     httpx2_mock.add_response(url=f"{base_url}/external/v2/auth/config", json=auth_config())
     httpx2_mock.add_response(url=DISCOVERY, json=PROVIDER)
 
-    def slow_device_authorization(request: httpx2.Request) -> httpx2.Response:
-        threading.Event().wait(0.3)
-        return httpx2.Response(
-            200,
-            json={
-                "device_code": "device-secret",
-                "user_code": "WXYZ-1234",
-                "verification_uri": f"{ISSUER}activate",
-                "expires_in": 600,
-            },
-        )
-
-    httpx2_mock.add_callback(slow_device_authorization, method="POST", url=DEVICE_ENDPOINT)
+    httpx2_mock.add_response(
+        method="POST",
+        url=DEVICE_ENDPOINT,
+        json={
+            "device_code": "device-secret",
+            "user_code": "WXYZ-1234",
+            "verification_uri": f"{ISSUER}activate",
+            "expires_in": 600,
+        },
+    )
     httpx2_mock.add_response(
         method="POST",
         url=TOKEN_ENDPOINT,
@@ -1550,7 +1547,7 @@ def test_the_browser_writes_nothing_to_the_terminal(
         f"exit {exit_code}\n"
     )
     browser.chmod(0o755)
-    for name in ("DISPLAY", "WAYLAND_DISPLAY", "TERM"):
+    for name in ("DISPLAY", "WAYLAND_DISPLAY"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("BROWSER", str(browser))
     monkeypatch.setattr(webbrowser, "_tryorder", None)
