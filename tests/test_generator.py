@@ -736,7 +736,7 @@ def test_infer_public_method_name_non_standard():
 
 def test_infer_endpoint_simple_get():
     ep = infer_endpoint(
-        "v2", "get", "/regions", {"operationId": "list_regions", "responses": {"200": {}}}, []
+        "v2", "get", "/regions", {"operationId": "list_regions", "responses": {"200": {}}}, [], {}
     )
     assert ep.function_name == "list_regions"
     assert ep.public_method_name == "list"
@@ -760,7 +760,7 @@ def test_infer_endpoint_post_with_body():
             }
         },
     }
-    ep = infer_endpoint("v2", "post", "/regions", op, [])
+    ep = infer_endpoint("v2", "post", "/regions", op, [], {})
     assert ep.request_model == "CreateRegionModel"
     assert ep.response_model == "GetRegionModel"
     assert ep.body_kind == "model"
@@ -786,7 +786,7 @@ def test_infer_endpoint_post_list_model():
             }
         },
     }
-    ep = infer_endpoint("v2", "post", "/samples/bulk", op, [])
+    ep = infer_endpoint("v2", "post", "/samples/bulk", op, [], {})
     assert ep.function_name == "create_samples"
     assert ep.public_method_name == "create_bulk"
     assert ep.body_kind == "root_list"

@@ -183,7 +183,7 @@ def parse_endpoints(version: str, spec: dict[str, Any]) -> list[Endpoint]:
                 continue
             _validate_operation(method, raw_path, operation)
             params = [*path_params, *parse_params(operation.get("parameters", []), schemas)]
-            inferred = infer_endpoint(version, method, raw_path, operation, params, spec)
+            inferred = infer_endpoint(version, method, raw_path, operation, params, schemas)
             endpoint = apply_override(inferred)
             if endpoint.resource in EXCLUDED_RESOURCES:
                 continue
@@ -209,7 +209,7 @@ def infer_endpoint(
     path: str,
     operation: dict[str, Any],
     params: list[EndpointParam],
-    spec: dict[str, Any] | None = None,
+    schemas: JsonObject,
 ) -> Endpoint:
     request_model = schema_ref_name(request_schema(operation))
     response_model = schema_ref_name(response_schema(operation))
@@ -222,7 +222,7 @@ def infer_endpoint(
     resource = infer_resource(path, operation)
     function_name = infer_function_name(method, path, resource, operation)
 
-    pagination = infer_pagination(response_model, params, spec)
+    pagination = infer_pagination(response_model, params, schemas)
     return Endpoint(
         version=cast(Version, version),
         resource=resource,
@@ -251,14 +251,13 @@ def infer_endpoint(
 def infer_pagination(
     response_model: str | None,
     params: list[EndpointParam],
-    spec: dict[str, Any] | None,
+    schemas: JsonObject,
 ) -> tuple[str, str] | None:
-    if response_model is None or spec is None:
+    if response_model is None:
         return None
     if not {"cursor", "limit"}.issubset({param.python_name for param in params}):
         return None
 
-    schemas = spec.get("components", {}).get("schemas", {})
     response_schema = schemas.get(response_model)
     if not isinstance(response_schema, dict):
         return None
