@@ -195,10 +195,8 @@ def login_command(
 
             def show(notice: Notice) -> None:
                 match notice:
-                    case DeviceCode() if json_output:
-                        note(notice.model_dump_json())
                     case DeviceCode():
-                        note(notice.message)
+                        note(notice.model_dump_json() if json_output else notice.message)
                         offer_link(notice)
                     case str():
                         note(notice)
