@@ -107,7 +107,7 @@ def test_parse_params_path_and_query():
         {"name": "cursor", "in": "query", "schema": {"type": "string"}},
         {"name": "limit", "in": "query", "schema": {"type": "integer"}},
     ]
-    params = parse_params(raw)
+    params = parse_params(raw, {})
     assert len(params) == 3
     assert params[0].python_name == "region_id"
     assert params[0].location == "path"
@@ -121,7 +121,25 @@ def test_parse_params_path_and_query():
 
 def test_parse_params_skips_ref():
     raw = [{"$ref": "#/components/parameters/Foo"}]
-    assert parse_params(raw) == []
+    assert parse_params(raw, {}) == []
+
+
+def test_parse_params_resolves_schema_refs_in_nullable_params():
+    raw = [
+        {
+            "name": "basin_id",
+            "in": "query",
+            "schema": {"anyOf": [{"$ref": "#/components/schemas/Id"}, {"type": "null"}]},
+        },
+        {
+            "name": "name",
+            "in": "query",
+            "schema": {"anyOf": [{"$ref": "#/components/schemas/Name"}, {"type": "null"}]},
+        },
+    ]
+    schemas = {"Id": {"type": "integer", "exclusiveMinimum": 0}, "Name": {"type": "string"}}
+
+    assert [param.python_type for param in parse_params(raw, schemas)] == ["int", "str"]
 
 
 # ── schema ref ──

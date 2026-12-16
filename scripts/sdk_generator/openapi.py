@@ -91,14 +91,15 @@ def rename_schema_ref(ref: str, renames: dict[str, str]) -> str:
 
 
 def parse_endpoints(version: str, spec: dict[str, Any]) -> list[Endpoint]:
+    schemas = spec.get("components", {}).get("schemas", {})
     endpoints: list[Endpoint] = []
     for raw_path, path_item in spec.get("paths", {}).items():
-        path_params = parse_params(path_item.get("parameters", []))
+        path_params = parse_params(path_item.get("parameters", []), schemas)
         for method, operation in path_item.items():
             if method not in HTTP_METHODS:
                 continue
             _validate_operation(method, raw_path, operation)
-            params = [*path_params, *parse_params(operation.get("parameters", []))]
+            params = [*path_params, *parse_params(operation.get("parameters", []), schemas)]
             endpoint = apply_override(
                 infer_endpoint(version, method, raw_path, operation, params, spec)
             )
@@ -196,7 +197,7 @@ def infer_pagination(
     return list_fields[0]
 
 
-def parse_params(raw_params: list[dict[str, Any]]) -> list[EndpointParam]:
+def parse_params(raw_params: list[dict[str, Any]], schemas: JsonObject) -> list[EndpointParam]:
     params: list[EndpointParam] = []
     for raw in raw_params:
         if "$ref" in raw:
@@ -210,7 +211,7 @@ def parse_params(raw_params: list[dict[str, Any]]) -> list[EndpointParam]:
                 name=name,
                 location=cast(Literal["path", "query"], location),
                 python_name=to_snake(name),
-                python_type=schema_python_type(raw.get("schema", {})),
+                python_type=schema_python_type(raw.get("schema", {}), schemas),
                 required=bool(raw.get("required", location == "path")),
             )
         )
@@ -281,7 +282,12 @@ def schema_ref_name(schema: dict[str, Any] | None) -> str | None:
     return None
 
 
-def schema_python_type(schema: dict[str, Any]) -> str:
+def schema_python_type(schema: dict[str, Any], schemas: JsonObject) -> str:
+    if ref := schema.get("$ref"):
+        return schema_python_type(schemas[ref.removeprefix(SCHEMA_REF_PREFIX)], schemas)
+    variants = [variant for variant in schema.get("anyOf", []) if variant.get("type") != "null"]
+    if len(variants) == 1:
+        return schema_python_type(variants[0], schemas)
     if schema.get("type") == "integer":
         return "int"
     if schema.get("type") == "number":
