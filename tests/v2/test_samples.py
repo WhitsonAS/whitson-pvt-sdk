@@ -237,6 +237,7 @@ def test_get_sample_reads_pascal_pressure_units_and_barrels_per_stock_tank_barre
     assert {name: getattr(sample, name) for name in SAMPLE_PRESSURE_UNIT_FIELDS} == dict.fromkeys(
         SAMPLE_PRESSURE_UNIT_FIELDS, pressure_unit
     )
+    assert sample.experiments is not None
     cce, cvd, dle, mss, visco, slimtube, swell, contact, tbp = sample.experiments
     assert isinstance(cce, CCEExperimentModel)
     assert isinstance(cvd, CVDExperimentModel)
