@@ -11,7 +11,7 @@ dependencies = ["httpx>=0.28.0", "pydantic>=2.12.0"]
 [project.urls]
 Homepage = "https://github.com/WhitsonAS/whitson-pvt-sdk"
 Repository = "https://github.com/WhitsonAS/whitson-pvt-sdk"
-Examples = "https://github.com/WhitsonAS/whitson-pvt-sdk/tree/main/examples"
+Examples = "https://github.com/WhitsonAS/whitson-pvt-sdk/tree/1.x/examples"
 License = "https://github.com/WhitsonAS/whitson-pvt-sdk/blob/main/LICENSE"
 
 [build-system]

@@ -149,7 +149,7 @@ The native archive format remains the default.
 See [Updating to the current external API v2](docs/api-v2-update.md) for changed model names,
 commit-selection semantics, and API deployment requirements.
 
-More runnable examples are available in [examples](https://github.com/WhitsonAS/whitson-pvt-sdk/tree/main/examples).
+More runnable examples are available in [examples](https://github.com/WhitsonAS/whitson-pvt-sdk/tree/1.x/examples).
 
 ## Development
 
