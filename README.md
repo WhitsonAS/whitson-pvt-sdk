@@ -377,19 +377,21 @@ Logged out of https://example.pvt.whitson.com; the refresh token was revoked.
   no such page opened, the deployment does not offer write access to wpvt and its
   administrator is the one to ask (`granted` and `not_granted` with `--json`). A deployment
   that cannot show the page grants no write access; wpvt cannot tell that apart from write
-  access left off on the page, so it prints the same lines. Cancelling on the page denies the login: the
-  command fails (exit 3) with the reason the login server gives, such as "The login was denied:
-  You cancelled the sign-in. Nothing was stored.", and the previous login stays. A login not
-  finished in time, also when the page was left open or never appeared, fails the same way
-  and stores nothing: the browser login waits up to 900 s from opening the browser, a code
-  until it expires (the login server's `expires_in`). Renewing the login sends no `scope`, so
-  wpvt never asks for more than the sign-in granted; to change the access, log in again.
+  access left off on the page, so it prints the same lines. Cancelling on the page denies the
+  login: the command fails (exit 3) with the reason the login server gives, such as "The login
+  was denied: You cancelled the sign-in. Nothing was stored.", and the previous login stays. A
+  login not finished in time, also when the page was left open or the browser stopped on an
+  error page, fails the same way and stores nothing: the browser login waits up to 900 s from
+  opening the browser, a code until it expires (the login server's `expires_in`). Renewing the
+  login sends no `scope`, so wpvt never asks for more than the sign-in granted; to change the
+  access, log in again.
 - `wpvt auth status [--url URL]` shows the deployment, the credential in use and where it
   came from (`WHITSON_PVT_TOKEN` or the stored login), and the identity, role and access the
-  API reports for that credential, grouped as in the login (for a stored login, what was
-  granted at its last sign-in, within what the role allows): the API token's name for an API token, and "legacy client <subject>, full
-  access" for a legacy client. It never prints a token. When the deployment refuses the stored
-  login, it shows the deployment's reason, and suggests `wpvt auth login` only when there is none.
+  API reports for that credential, grouped as in the login (for a stored login, what was granted
+  at its last sign-in, within what the role allows): the API token's name for an API token, and
+  "legacy client <subject>, full access" for a legacy client. It never prints a token. When the
+  deployment refuses the stored login, it shows the deployment's reason, and suggests `wpvt auth
+  login` only when there is none.
 - `wpvt auth logout [--url URL | --all]` removes stored logins and revokes their refresh
   tokens when the authorization server offers revocation. It removes a login even when its
   tokens cannot be read; when the OS keyring is unavailable, it says the keyring entries were
@@ -617,9 +619,10 @@ sentence to show or pass on).
 `login()` also takes `verify=`, a function called with the new login before it is stored;
 `login()` returns its result. It receives `NewLogin`: the URL, the new access token as an
 `ApiToken`, the `requested` scopes and the `granted` ones, those of the requested scopes the
-token response's `scope` names (all of them when it names none). If it raises, nothing is stored, the new login's refresh token is
-revoked where the login server offers revocation (a warning on the `whitson_pvt_sdk` logger
-says when it could not be), and the previous default stays.
+token response's `scope` names (all of them when it names none). If it raises, nothing is
+stored, the new login's refresh token is revoked where the login server offers revocation (a
+warning on the `whitson_pvt_sdk` logger says when it could not be), and the previous default
+stays.
 `wpvt auth login` passes a check of `/external/v2/me`; a caller that wants no check passes
 `verify=lambda new_login: new_login`.
 

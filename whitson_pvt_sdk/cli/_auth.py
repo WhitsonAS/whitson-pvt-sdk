@@ -216,8 +216,8 @@ def login_command(
                 raise LoginError(
                     f"The login timed out after {seconds} s; nothing was stored. Run "
                     "`wpvt auth login` again and finish signing in, including the page where you "
-                    "choose what wpvt can do, within that time. If that page did not appear after "
-                    f"you signed in, ask the administrator of {target}."
+                    "choose what wpvt can do, within that time. If the browser showed an error "
+                    f"instead, ask the administrator of {target}."
                 )
         if TOKEN_ENV_VAR in os.environ:
             note(

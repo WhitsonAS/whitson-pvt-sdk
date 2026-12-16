@@ -165,7 +165,12 @@ def test_browser_callback_with_another_state_is_rejected(base_url, httpx2_mock, 
     def sign_in(authorize: str) -> list[str]:
         query = query_params(authorize)
         redirect = query["redirect_uri"]
-        forged = [f"{redirect}?code=forged-code&state=forged-state", f"{redirect}?code=forged-code"]
+        forged = [
+            f"{redirect}?code=forged-code&state=forged-state",
+            f"{redirect}?code=forged-code",
+            f"{redirect}?error=access_denied&state=forged-state",
+            f"{redirect}?error=access_denied",
+        ]
         valid = [f"{redirect}?code=the-code&state={query['state']}"] if then_valid else []
         return forged + valid
 
@@ -188,14 +193,63 @@ def test_browser_callback_with_another_state_is_rejected(base_url, httpx2_mock, 
     visits.pop().join()
 
     other_login = (400, "Unexpected login")
-    assert [response.outcome for response in responses] == [
-        STARTED,
-        other_login,
-        other_login,
-    ] + ([LOGGED_IN] if then_valid else [])
+    assert [response.outcome for response in responses] == [STARTED] + [other_login] * 4 + (
+        [LOGGED_IN] if then_valid else []
+    )
     assert [form(request)["code"] for request in httpx2_mock.get_requests(url=TOKEN_ENDPOINT)] == (
         ["the-code"] if then_valid else []
     )
+
+
+def _raw_request(url: str, request: bytes) -> str:
+    target = urlsplit(url)
+    with socket.create_connection((target.hostname, target.port), timeout=5) as connection:
+        connection.sendall(request)
+        received = b""
+        while chunk := connection.recv(65536):
+            received += chunk
+    return received.decode("latin-1")
+
+
+@pytest.mark.parametrize(
+    "request_line",
+    [b"POST /callback HTTP/1.1", b"FOO<i>x</i> /callback HTTP/1.1"],
+    ids=["post", "method-with-markup"],
+)
+@pytest.mark.usefixtures("authorization_server")
+def test_the_listener_answers_any_other_request_with_a_fixed_page(
+    base_url, httpx2_mock, store, request_line
+):
+    httpx2_mock.add_response(method="POST", url=TOKEN_ENDPOINT, json=TOKENS)
+    method = request_line.split(b" ")[0].decode()
+    raw, responses, visits = [], [], []
+
+    def sign_in(authorize: str) -> list[str]:
+        query = query_params(authorize)
+        redirect = query["redirect_uri"]
+        raw.append(_raw_request(redirect, request_line + b"\r\nContent-Length: 0\r\n\r\n"))
+        return [f"{redirect}?code=the-code&state={query['state']}"]
+
+    def open_browser(url: str) -> BrowserOpened:
+        visits.append(_browser_later(url, responses, sign_in))
+        return BrowserOpened()
+
+    new = login(
+        base_url, BrowserLogin(open_browser=open_browser, timeout=5), output=print, verify=_keep
+    )
+    visits.pop().join()
+
+    [answer] = raw
+    head, _, body = answer.partition("\r\n\r\n")
+    assert head.splitlines()[0] == "HTTP/1.0 404 Not Found"
+    assert "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'" in head
+    assert "Cache-Control: no-store" in head
+    assert "<h1>Not found</h1>" in body
+    assert method not in answer
+    assert "<i>" not in answer
+    assert [response.outcome for response in responses] == [STARTED, LOGGED_IN]
+    assert isinstance(new, NewLogin)
+    assert new.credential.token == active_login(store, base_url).access_token
 
 
 HOSTILE = "<b>x</b><script>alert(1)</script>"
@@ -918,6 +972,24 @@ class FakeClock:
     def sleep(self, seconds: float) -> None:
         self.sleeps.append(seconds)
         self.now += seconds
+
+
+@pytest.mark.usefixtures("authorization_server")
+def test_the_browser_login_waits_900_s_by_default(base_url, monkeypatch, store):
+    opened_then_started = itertools.chain([1000.0, 1000.0], itertools.repeat(1901.0))
+    monkeypatch.setattr("whitson_pvt_sdk.login.time.monotonic", opened_then_started.__next__)
+    visits: list[threading.Thread] = []
+
+    def open_browser(url: str) -> BrowserOpened:
+        visits.append(threading.Thread(target=open_page, args=(url,)))
+        visits[-1].start()
+        return BrowserOpened()
+
+    outcome = login(base_url, BrowserLogin(open_browser=open_browser), output=print, verify=_keep)
+    visits.pop().join()
+
+    assert outcome == LoginTimedOut(seconds=900)
+    assert store.get(base_url) is None
 
 
 PENDING = {"status_code": 403, "json": {"error": "authorization_pending"}}

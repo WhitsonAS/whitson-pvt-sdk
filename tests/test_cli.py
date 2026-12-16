@@ -3,6 +3,7 @@ import subprocess
 import sys
 import threading
 import webbrowser
+from functools import partial
 
 import httpx2
 import pytest
@@ -24,7 +25,7 @@ from tests.conftest import (
 )
 from whitson_pvt_sdk.cli._app import app
 from whitson_pvt_sdk.cli._auth import _open_browser
-from whitson_pvt_sdk.login import BrowserOpened, NoBrowser
+from whitson_pvt_sdk.login import BrowserLogin, BrowserOpened, NoBrowser
 
 REVOKE = f"{ISSUER}oauth/revoke"
 IDENTITY = {
@@ -720,7 +721,7 @@ EXPIRED = {"status_code": 400, "json": {"error": "expired_token"}}
             EXPIRED,
             "The login timed out after 600 s; nothing was stored. Run `wpvt auth login` again "
             "and finish signing in, including the page where you choose what wpvt can do, within "
-            "that time. If that page did not appear after you signed in, ask the administrator of "
+            "that time. If the browser showed an error instead, ask the administrator of "
             "https://dev.pvt.whitson.com.",
         ),
     ],
@@ -778,6 +779,7 @@ def test_browser_login_at_a_terminal_signs_in_at_once_with_every_scope(
             json={**ME, "scopes": ["regions:read", "samples:read", "calculations:run"]},
         )
     monkeypatch.setenv("DISPLAY", ":0")
+    monkeypatch.setattr("whitson_pvt_sdk.cli._auth.BrowserLogin", partial(BrowserLogin, timeout=5))
     starts: list[tuple[int, str | None]] = []
     visits: list[threading.Thread] = []
 
