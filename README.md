@@ -292,12 +292,12 @@ just release 1.4.1 1.x    # on a named branch
 The recipe dispatches the publish workflow, which bumps the version, runs the
 release checks, pushes the version commit back to the branch it ran on, creates
 the GitHub Release, and publishes to PyPI. It accepts only plain versions such as
-`1.4.1` or `2.0.0rc1`, releases `1.*` versions only from `1.x` and every other
-version only from `main`, creates `a`, `b` and `rc` versions as pre-releases, and
-marks neither a pre-release nor a release whose major version is below that of
-the current Latest release as Latest. The GitHub CLI must be authenticated with
-release permissions; use `gh auth login` and `gh auth status` to set up and
-verify access.
+`1.4.1` or `2.0.0rc1`, without a leading `v` or leading zeros, releases `1.*`
+versions only from `1.x` and every other version only from `main`, creates `a`,
+`b` and `rc` versions as pre-releases, and marks neither a pre-release nor a
+release whose major version is below that of the current Latest release as
+Latest. The GitHub CLI must be authenticated with release permissions; use
+`gh auth login` and `gh auth status` to set up and verify access.
 
 ### Code generation
 
