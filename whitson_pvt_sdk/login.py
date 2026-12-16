@@ -461,6 +461,10 @@ class _CallbackServer(HTTPServer):
         self.result_url = authorize.config.login_result_url
         self.phase: _Listening | _Finished = _AwaitingStart()
 
+    def handle_error(self, request: object, client_address: object) -> None:
+        # The default prints a traceback to the user's terminal, as for a browser that hung up.
+        return
+
     def server_bind(self) -> None:
         socketserver.TCPServer.server_bind(self)
         self.server_name = "127.0.0.1"

@@ -4,6 +4,7 @@ import itertools
 import math
 import re
 import socket
+import struct
 import threading
 from urllib.parse import urlencode, urlsplit
 
@@ -23,6 +24,7 @@ from tests.conftest import (
     open_page,
     query_params,
 )
+from whitson_pvt_sdk._oauth import AuthConfig
 from whitson_pvt_sdk.errors import APIError, ConfigurationError, LoginError, SDKError
 from whitson_pvt_sdk.login import (
     CALLBACK_PORTS,
@@ -279,6 +281,61 @@ def test_the_listener_answers_any_other_request_with_a_fixed_page(
     assert new.credential.token == active_login(store, base_url).access_token
 
 
+def _reset_request(url: str, request: bytes) -> None:
+    target = urlsplit(url)
+    with socket.create_connection((target.hostname, target.port), timeout=5) as connection:
+        connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        connection.sendall(request)
+
+
+@pytest.mark.usefixtures("authorization_server")
+def test_a_request_that_fails_inside_the_listener_prints_nothing(
+    base_url, httpx2_mock, store, capfd
+):
+    httpx2_mock.add_response(method="POST", url=TOKEN_ENDPOINT, json=TOKENS)
+    responses, visits = [], []
+
+    def sign_in(authorize: str) -> list[str]:
+        query = query_params(authorize)
+        for _ in range(20):
+            _reset_request(query["redirect_uri"], b"GET /favicon.ico HTTP/1.1\r\n" * 2000)
+        return [f"{query['redirect_uri']}?code=the-code&state={query['state']}"]
+
+    def open_browser(url: str) -> BrowserOpened:
+        visits.append(_browser_later(url, responses, sign_in))
+        return BrowserOpened()
+
+    new = login(
+        base_url,
+        BrowserLogin(open_browser=open_browser, timeout=5),
+        output=lambda _: None,
+        verify=_keep,
+    )
+    visits.pop().join()
+
+    assert [response.outcome for response in responses] == [STARTED, LOGGED_IN]
+    assert isinstance(new, NewLogin)
+    assert capfd.readouterr() == ("", "")
+
+
+@pytest.mark.parametrize(
+    ("context", "kept"),
+    [
+        ({"deployment": "https://dev.pvt.whitson.com"}, RESULT_PAGE),
+        ({"deployment": "https://other.pvt.whitson.com"}, None),
+        (None, None),
+        ({}, None),
+        ({"deployment": 1}, None),
+        ({"url": "https://dev.pvt.whitson.com"}, None),
+    ],
+    ids=["its-deployment", "other-deployment", "no-context", "empty", "not-a-string", "other-key"],
+)
+def test_a_result_page_is_kept_only_for_the_deployment_the_config_came_from(context, kept):
+    config = {**auth_config(), "login_result_url": RESULT_PAGE}
+
+    assert AuthConfig.model_validate(config, context=context).login_result_url == kept
+
+
 HOSTILE = "<b>x</b><script>alert(1)</script>"
 CANCELLED_PAGE = (400, "Login cancelled")
 
@@ -338,10 +395,17 @@ def test_a_browser_login_refused_after_sign_in_stores_nothing(
     ],
     ids=["code", "cancelled", "other-error"],
 )
-@pytest.mark.parametrize("advertised", [HOSTED_PAGE], ids=["result-page"])
+@pytest.mark.parametrize(
+    "advertised",
+    [
+        HOSTED_PAGE,
+        {"login_result_url": "https://dev.pvt.whitson.com/en-GB/oauth/cli_login.done~1/x"},
+    ],
+    ids=["result-page", "longer-path"],
+)
 @pytest.mark.usefixtures("authorization_server")
 def test_a_finished_login_sends_the_browser_to_the_deployments_result_page(
-    base_url, httpx2_mock, store, callback, result
+    base_url, httpx2_mock, store, callback, result, advertised
 ):
     if result == "logged_in":
         httpx2_mock.add_response(method="POST", url=TOKEN_ENDPOINT, json=TOKENS)
@@ -381,8 +445,10 @@ def test_a_finished_login_sends_the_browser_to_the_deployments_result_page(
         "Content-Length: 0",
         "Cache-Control: no-store",
         "Referrer-Policy: no-referrer",
-        f"Location: {RESULT_PAGE}?result={result}",
+        f"Location: {advertised['login_result_url']}?result={result}",
     }
+    assert answer.isascii()
+    assert all(line.isprintable() for line in lines)
     assert body == ""
     assert not any(value in answer for value in sent)
     match result:
@@ -407,6 +473,15 @@ def test_a_finished_login_sends_the_browser_to_the_deployments_result_page(
         {"login_result_url": url}
         for url in [
             "https://other.pvt.whitson.com/oauth/complete",
+            "https://dev.pvt.whitson.com/oauth/complete\r\nSet-Cookie: a=b",
+            "https://dev.pvt.whitson.com/oauth/compl\u00e9te",
+            "https://dev.pvt.whitson.com/oauth/\u65e5\u672c",
+            "https://dev.pvt.whitson.com/oauth/x y",
+            "https://dev.pvt.whitson.com//evil.example",
+            "https://dev.pvt.whitson.com/oauth/%63omplete",
+            "https://dev.pvt.whitson.com/oauth/../complete",
+            "https://dev.pvt.whitson.com/oauth/complete/",
+            "https://DEV.pvt.whitson.com/oauth/complete",
             "https://dev.pvt.whitson.com:8443/oauth/complete",
             "http://dev.pvt.whitson.com/oauth/complete",
             "https://user@dev.pvt.whitson.com/oauth/complete",
@@ -424,6 +499,15 @@ def test_a_finished_login_sends_the_browser_to_the_deployments_result_page(
     ],
     ids=[
         "other-host",
+        "crlf",
+        "non-ascii",
+        "non-latin",
+        "space",
+        "double-slash",
+        "percent-encoded",
+        "dot-segment",
+        "trailing-slash",
+        "upper-case-host",
         "other-port",
         "http",
         "userinfo",

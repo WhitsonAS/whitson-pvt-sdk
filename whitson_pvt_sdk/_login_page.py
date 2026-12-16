@@ -69,9 +69,11 @@ _TEXTS: dict[Outcome, _Text] = {
 
 _STYLE = """
 *{box-sizing:border-box}
-body{margin:0;background:#fff;color:rgba(0,0,0,.87);
-font-family:Roboto,"Segoe UI","Helvetica Neue",Arial,sans-serif;font-size:1rem;line-height:1.5}
-main{max-width:624px;margin:0 auto;padding:48px 12px}
+body{margin:0;min-height:100vh;display:flex;flex-direction:column;background:#fff;
+color:rgba(0,0,0,.87);font-family:Roboto,"Segoe UI","Helvetica Neue",Arial,sans-serif;
+font-size:1rem;line-height:1.5}
+main{width:100%;max-width:624px;margin:auto;padding:48px 12px}
+@media (max-width:600px),(max-height:480px){body{display:block}main{padding:16px 12px}}
 section{padding:24px;background:#fff;border:1px solid rgba(0,0,0,.12);border-radius:4px}
 .logo{display:inline-block;margin-bottom:16px;font-size:1.5rem}
 .logo span{color:#003366}
