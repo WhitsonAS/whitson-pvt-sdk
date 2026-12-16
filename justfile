@@ -74,9 +74,9 @@ github-release version target='HEAD':
     #!/usr/bin/env bash
     set -euo pipefail
     latest_tag="$(gh release view --json tagName --jq .tagName)"
-    latest_major="${latest_tag#v}"
+    latest_version="${latest_tag#v}"
     latest=true
-    if [ "${1%%.*}" -lt "${latest_major%%.*}" ]; then latest=false; fi
+    if [ "${1%%.*}" -lt "${latest_version%%.*}" ]; then latest=false; fi
     uv run python scripts/release_notes.py "$1" > /tmp/whitson-pvt-sdk-release-notes.md
     gh release create "v$1" --target "$2" --title "v$1" --latest="${latest}" --notes-file /tmp/whitson-pvt-sdk-release-notes.md
 
