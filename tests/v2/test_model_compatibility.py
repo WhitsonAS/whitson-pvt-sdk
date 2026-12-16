@@ -1,11 +1,15 @@
 import json
+import re
 from typing import get_args, get_type_hints
 
 import pytest
-from pydantic import TypeAdapter
+from pydantic import TypeAdapter, ValidationError
+from typing_extensions import assert_type
 
+from whitson_pvt_sdk.http import HTTPTransport
 from whitson_pvt_sdk.v2.models import (
     CompositionImportPayloadModel,
+    CreateWellModel,
     ExperimentImportPayloadModel,
     Experiments,
     FileImportPayloadModel,
@@ -16,6 +20,7 @@ from whitson_pvt_sdk.v2.models import (
     GetSampleModel,
     GetSimpleFluidModelModel,
     GetWellModel,
+    GetWellSimpleModel,
     MolarCompositionModel,
     MultiContactExperimentModel,
     ProjectSampleModel,
@@ -23,7 +28,9 @@ from whitson_pvt_sdk.v2.models import (
     SampleImportPayloadModel,
     TBPExperimentModel,
     UpdateSampleModel,
+    UpdateWellItemModel,
     UpdateWellModel,
+    UpdateWellsListModel,
     WellImportPayloadModel,
 )
 from whitson_pvt_sdk.v2.resources import Samples, Wells
@@ -47,6 +54,35 @@ GEOLOGY_IDS = (
     "basin_id",
     "sub_basin_id",
 )
+WELL_JSON = {
+    "id": 1,
+    "samples": [],
+    **{f"{name.removesuffix('_id')}_name": None for name in GEOLOGY_IDS},
+}
+WELL_REQUESTS = {
+    "create": (
+        "POST",
+        "/wells",
+        WELL_JSON,
+        lambda wells, ids: wells.create(
+            CreateWellModel.model_validate({"name": "W", "region_id": 1, **ids})
+        ),
+    ),
+    "update": (
+        "PUT",
+        "/wells/1",
+        WELL_JSON,
+        lambda wells, ids: wells.update(1, UpdateWellModel.model_validate(ids)),
+    ),
+    "update_bulk": (
+        "PUT",
+        "/wells/bulk",
+        {"wells": []},
+        lambda wells, ids: wells.update_bulk(
+            UpdateWellsListModel.model_validate([{"id": 1, **ids}])
+        ),
+    ),
+}
 
 
 def test_experiments_still_names_the_experiments_a_sample_is_written_with():
@@ -130,23 +166,61 @@ def test_import_payloads_default_their_entity_type(model, entity_type):
     assert model().entity_type == entity_type
 
 
+@pytest.mark.parametrize("operation", WELL_REQUESTS)
 @pytest.mark.parametrize("geology_id", GEOLOGY_IDS)
-def test_a_well_s_geology_id_reads_as_an_integer_an_update_sends_back(
-    transport, httpx_mock, geology_id
+def test_a_well_s_geology_id_read_as_3_0_is_sent_back_as_3(
+    transport, httpx_mock, geology_id, operation
 ):
-    well_json = {
-        "id": 1,
-        "samples": [],
-        **{f"{name.removesuffix('_id')}_name": None for name in GEOLOGY_IDS},
-        geology_id: 3.0,
-    }
-    httpx_mock.add_response(url=f"{BASE_URL}/wells/1", json=well_json)
-    httpx_mock.add_response(method="PUT", url=f"{BASE_URL}/wells/1", json=well_json)
+    method, path, answer, send = WELL_REQUESTS[operation]
+    httpx_mock.add_response(url=f"{BASE_URL}/wells/1", json={**WELL_JSON, geology_id: 3.0})
+    httpx_mock.add_response(method=method, url=f"{BASE_URL}{path}", json=answer)
     wells = Wells(transport)
 
-    well = wells.get(1)
-    wells.update(1, UpdateWellModel.model_validate({geology_id: getattr(well, geology_id)}))
+    read = getattr(wells.get(1), geology_id)
+    send(wells, {geology_id: read})
 
-    read = getattr(well, geology_id)
     assert (type(read), read) == (int, 3)
-    assert httpx_mock.get_requests()[-1].content == f'{{"{geology_id}":3.0}}'.encode()
+    assert re.search(rf'"{geology_id}":3[,}}]'.encode(), httpx_mock.get_requests()[-1].content)
+
+
+@pytest.mark.parametrize("operation", WELL_REQUESTS)
+@pytest.mark.parametrize("geology_id", GEOLOGY_IDS)
+def test_a_well_request_sends_a_geology_id_given_as_3_0_as_3(
+    transport, httpx_mock, geology_id, operation
+):
+    method, path, answer, send = WELL_REQUESTS[operation]
+    httpx_mock.add_response(method=method, url=f"{BASE_URL}{path}", json=answer)
+
+    send(Wells(transport), {geology_id: 3.0})
+
+    assert re.search(rf'"{geology_id}":3[,}}]'.encode(), httpx_mock.get_requests()[-1].content)
+
+
+@pytest.mark.parametrize("operation", WELL_REQUESTS)
+@pytest.mark.parametrize("geology_id", GEOLOGY_IDS)
+def test_a_well_request_refuses_a_fractional_geology_id_before_sending(
+    credentials, base_url, httpx_mock, geology_id, operation
+):
+    *_, send = WELL_REQUESTS[operation]
+
+    with pytest.raises(ValidationError, match=re.escape(geology_id)):
+        send(Wells(HTTPTransport(credentials, base_url, version="v2")), {geology_id: 3.5})
+
+    assert httpx_mock.get_requests() == []
+
+
+def test_a_well_s_geology_ids_are_typed_as_integers_on_reads_and_requests():
+    for model in (
+        GetWellModel,
+        GetWellSimpleModel,
+        CreateWellModel,
+        UpdateWellModel,
+        UpdateWellItemModel,
+    ):
+        well = model.model_construct()
+        assert_type(well.formation_id, int | None)
+        assert_type(well.formation_zone_id, int | None)
+        assert_type(well.field_id, int | None)
+        assert_type(well.field_segment_id, int | None)
+        assert_type(well.basin_id, int | None)
+        assert_type(well.sub_basin_id, int | None)

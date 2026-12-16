@@ -414,17 +414,17 @@ class CreateSampleListModel(RootModel[list[CreateSampleModel]]):
 
 
 class CreateWellModel(BaseModel):
-    basin_id: float | None = None
-    field_id: float | None = None
-    field_segment_id: float | None = None
-    formation_id: float | None = None
-    formation_zone_id: float | None = None
+    basin_id: int | None = None
+    field_id: int | None = None
+    field_segment_id: int | None = None
+    formation_id: int | None = None
+    formation_zone_id: int | None = None
     id: int | None = None
     location: Any = None
     name: str
     region_id: int
     samples: list[CreateWellSampleModel] | None = None
-    sub_basin_id: float | None = None
+    sub_basin_id: int | None = None
     uwi: str | None = None
 
 
@@ -2638,30 +2638,30 @@ class UpdateSampleModel(BaseModel):
 
 
 class UpdateWellItemModel(BaseModel):
-    basin_id: float | None = None
-    field_id: float | None = None
-    field_segment_id: float | None = None
-    formation_id: float | None = None
-    formation_zone_id: float | None = None
+    basin_id: int | None = None
+    field_id: int | None = None
+    field_segment_id: int | None = None
+    formation_id: int | None = None
+    formation_zone_id: int | None = None
     id: int
     location: Any = None
     name: str | None = None
     region_id: int | None = None
-    sub_basin_id: float | None = None
+    sub_basin_id: int | None = None
     uwi: str | None = None
 
 
 class UpdateWellModel(BaseModel):
-    basin_id: float | None = None
-    field_id: float | None = None
-    field_segment_id: float | None = None
-    formation_id: float | None = None
-    formation_zone_id: float | None = None
+    basin_id: int | None = None
+    field_id: int | None = None
+    field_segment_id: int | None = None
+    formation_id: int | None = None
+    formation_zone_id: int | None = None
     id: int | None = None
     location: Any = None
     name: str | None = None
     region_id: int | None = None
-    sub_basin_id: float | None = None
+    sub_basin_id: int | None = None
     uwi: str | None = None
 
 
