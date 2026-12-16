@@ -310,14 +310,14 @@ Generated outputs live under:
 
 - `whitson_pvt_sdk/_generated/{version}/models.py`
 - `whitson_pvt_sdk/_generated/{version}/resources.py`
-- `whitson_pvt_sdk/_generated/shared/reports.py`
-- `whitson_pvt_sdk/{version}/models/__init__.py` re-exports generated models
-- `whitson_pvt_sdk/{version}/resources.py` re-exports public resource classes
+
+The hand-maintained `whitson_pvt_sdk/{version}/models/__init__.py` re-exports the
+generated models, and `whitson_pvt_sdk/{version}/resources.py` re-exports the
+public resource classes.
 
 Resource classes call `HTTPTransport` directly and expose SDK-shaped method
 names such as `list`, `get`, `create`, `update`, `create_bulk`, and
-`update_bulk`. Shared endpoint modules in `_generated/shared/` centralize
-implementation that spans versions (report import/export).
+`update_bulk`.
 
 Authentication endpoints are intentionally excluded from generated resources;
 auth is infrastructure owned by `HTTPTransport`.
@@ -331,7 +331,7 @@ whitson_pvt_sdk/
 ├── errors.py                # SDKError, NotFoundError, ...
 ├── shared/models.py         # hand-maintained shared models
 ├── shared/pagination.py     # Paginator utility
-├── _generated/              # generated models, resource facades, shared adapters
+├── _generated/              # generated models and resource facades
 └── v2/                      # public v2 client/resources/model re-exports
 ```
 

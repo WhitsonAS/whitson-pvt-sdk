@@ -17,7 +17,7 @@ Start by reading the relevant existing module before changing behavior. Keep edi
 
 ## Codegen
 
-- Treat `whitson_pvt_sdk/_generated/**` and `whitson_pvt_sdk/v2/models/__init__.py` as generated output.
+- Treat `whitson_pvt_sdk/_generated/**` as generated output; `whitson_pvt_sdk/v2/models/__init__.py` is a hand-maintained re-export of the generated models.
 - Regenerate only when a live local API is available at `http://localhost:4000`; use `just generate v2` or `just generate-all`, which fetch `http://localhost:4000/external/{version}/docs/openapi.json`.
 - Without a live API, pass a saved spec: `uv run python scripts/generate_sdk.py v2 --openapi path/to/openapi.json`.
 - Schemas reachable from any response get `extra="ignore"` even when the spec sets `additionalProperties: false`, so additive server changes do not break installed clients; request-only schemas keep `extra="forbid"`.
