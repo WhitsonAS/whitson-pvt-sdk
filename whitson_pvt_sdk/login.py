@@ -511,7 +511,6 @@ class _CallbackHandler(BaseHTTPRequestHandler):
                 self._page("not_found")
 
     def send_error(self, code: int, message: str | None = None, explain: str | None = None) -> None:
-        # The base class answers other methods and malformed requests itself, echoing them.
         self.close_connection = True
         self._page("not_found")
 

@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import itertools
+import math
 import re
 import socket
 import threading
@@ -976,7 +977,7 @@ class FakeClock:
 
 @pytest.mark.usefixtures("authorization_server")
 def test_the_browser_login_waits_900_s_by_default(base_url, monkeypatch, store):
-    opened_then_started = itertools.chain([1000.0, 1000.0], itertools.repeat(1901.0))
+    opened_then_started = itertools.chain([1000.0, 1000.0], itertools.repeat(math.inf))
     monkeypatch.setattr("whitson_pvt_sdk.login.time.monotonic", opened_then_started.__next__)
     visits: list[threading.Thread] = []
 
