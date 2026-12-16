@@ -64,23 +64,22 @@ WELL_REQUESTS = {
         "POST",
         "/wells",
         WELL_JSON,
-        lambda wells, ids: wells.create(
-            CreateWellModel.model_validate({"name": "W", "region_id": 1, **ids})
-        ),
+        lambda ids: {"name": "W", "region_id": 1, **ids},
+        lambda wells, body: wells.create(CreateWellModel.model_validate(body)),
     ),
     "update": (
         "PUT",
         "/wells/1",
         WELL_JSON,
-        lambda wells, ids: wells.update(1, UpdateWellModel.model_validate(ids)),
+        lambda ids: ids,
+        lambda wells, body: wells.update(1, UpdateWellModel.model_validate(body)),
     ),
     "update_bulk": (
         "PUT",
         "/wells/bulk",
         {"wells": []},
-        lambda wells, ids: wells.update_bulk(
-            UpdateWellsListModel.model_validate([{"id": 1, **ids}])
-        ),
+        lambda ids: [{"id": 1, **ids}],
+        lambda wells, body: wells.update_bulk(UpdateWellsListModel.model_validate(body)),
     ),
 }
 
@@ -171,29 +170,42 @@ def test_import_payloads_default_their_entity_type(model, entity_type):
 def test_a_well_s_geology_id_read_as_3_0_is_sent_back_as_3(
     transport, httpx_mock, geology_id, operation
 ):
-    method, path, answer, send = WELL_REQUESTS[operation]
+    method, path, answer, body, send = WELL_REQUESTS[operation]
     httpx_mock.add_response(url=f"{BASE_URL}/wells/1", json={**WELL_JSON, geology_id: 3.0})
     httpx_mock.add_response(method=method, url=f"{BASE_URL}{path}", json=answer)
     wells = Wells(transport)
 
     read = getattr(wells.get(1), geology_id)
-    send(wells, {geology_id: read})
+    send(wells, body({geology_id: read}))
 
     assert (type(read), read) == (int, 3)
-    assert re.search(rf'"{geology_id}":3[,}}]'.encode(), httpx_mock.get_requests()[-1].content)
+    assert (
+        httpx_mock.get_requests()[-1].content
+        == json.dumps(body({geology_id: 3}), separators=(",", ":"), sort_keys=True).encode()
+    )
 
 
 @pytest.mark.parametrize("operation", WELL_REQUESTS)
-@pytest.mark.parametrize("geology_id", GEOLOGY_IDS)
-def test_a_well_request_sends_a_geology_id_given_as_3_0_as_3(
-    transport, httpx_mock, geology_id, operation
+@pytest.mark.parametrize(
+    "given,sent",
+    [
+        *(pytest.param({name: 3.0}, {name: 3}, id=f"{name}=3.0") for name in GEOLOGY_IDS),
+        *(pytest.param({name: None}, {name: None}, id=f"{name}=None") for name in GEOLOGY_IDS),
+        pytest.param({}, {}, id="omitted"),
+    ],
+)
+def test_a_well_request_sends_exactly_the_geology_ids_it_is_given(
+    transport, httpx_mock, given, sent, operation
 ):
-    method, path, answer, send = WELL_REQUESTS[operation]
+    method, path, answer, body, send = WELL_REQUESTS[operation]
     httpx_mock.add_response(method=method, url=f"{BASE_URL}{path}", json=answer)
 
-    send(Wells(transport), {geology_id: 3.0})
+    send(Wells(transport), body(given))
 
-    assert re.search(rf'"{geology_id}":3[,}}]'.encode(), httpx_mock.get_requests()[-1].content)
+    assert (
+        httpx_mock.get_requests()[-1].content
+        == json.dumps(body(sent), separators=(",", ":"), sort_keys=True).encode()
+    )
 
 
 @pytest.mark.parametrize("operation", WELL_REQUESTS)
@@ -201,10 +213,10 @@ def test_a_well_request_sends_a_geology_id_given_as_3_0_as_3(
 def test_a_well_request_refuses_a_fractional_geology_id_before_sending(
     credentials, base_url, httpx_mock, geology_id, operation
 ):
-    *_, send = WELL_REQUESTS[operation]
+    *_, body, send = WELL_REQUESTS[operation]
 
     with pytest.raises(ValidationError, match=re.escape(geology_id)):
-        send(Wells(HTTPTransport(credentials, base_url, version="v2")), {geology_id: 3.5})
+        send(Wells(HTTPTransport(credentials, base_url, version="v2")), body({geology_id: 3.5}))
 
     assert httpx_mock.get_requests() == []
 
