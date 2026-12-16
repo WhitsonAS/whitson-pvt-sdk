@@ -91,6 +91,7 @@ SURFACE_PINS = SurfacePins(
         "GetSwellTestExperimentModel": "SwellTestExperimentModel",
         "GetMultiContactExperimentModel": "MultiContactExperimentModel",
     },
+    widened={("MultiContactExperimentModel", "fvf_gas_unit"): ("FvfUnit", "GasFvfUnit")},
 )
 
 RESOURCE_CLASS_NAMES = {

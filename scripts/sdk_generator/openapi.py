@@ -105,6 +105,18 @@ def pin_surface(spec: JsonObject, pins: SurfacePins) -> JsonObject:
             for prop, value in kept.get("properties", {}).items()
         ) or not set(kept.get("required", [])) <= set(schema.get("required", [])):
             raise SystemExit(f"{name} no longer extends {substitute}")
+
+    for (schema_name, property_name), (spec_type, kept_type) in pins.widened.items():
+        _, prop = pinned_property(schemas, schema_name, property_name)
+        if prop.get("$ref") != f"{SCHEMA_REF_PREFIX}{spec_type}":
+            raise SystemExit(f"{schema_name}.{property_name} is no longer {spec_type}")
+        if kept_type not in schemas:
+            raise SystemExit(
+                f"{schema_name}.{property_name} cannot also accept {kept_type}: "
+                f"{kept_type} is not in the OpenAPI document"
+            )
+        prop["anyOf"] = [{"$ref": prop.pop("$ref")}, {"$ref": f"{SCHEMA_REF_PREFIX}{kept_type}"}]
+
     replace_strings(
         pinned,
         {

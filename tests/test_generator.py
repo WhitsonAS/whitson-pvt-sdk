@@ -555,6 +555,35 @@ def test_pin_surface_refuses_a_substitute_the_schema_no_longer_extends(change):
         pinned_schemas(schemas, pins)
 
 
+UNIT_SCHEMAS: dict[str, Any] = {
+    "FvfUnit": {"enum": ["m3/Sm3", "bbl/STB"], "type": "string"},
+    "GasFvfUnit": {"enum": ["m3/Sm3", "bbl/scf"], "type": "string"},
+    "ContactModel": {
+        "type": "object",
+        "properties": {"unit": {"$ref": "#/components/schemas/FvfUnit", "default": "m3/Sm3"}},
+    },
+}
+WIDENED_UNIT = SurfacePins(widened={("ContactModel", "unit"): ("FvfUnit", "GasFvfUnit")})
+
+
+def test_pin_surface_widens_a_property_to_also_accept_a_kept_schema(tmp_path):
+    module = import_generated_models(tmp_path, pinned_schemas(UNIT_SCHEMAS, WIDENED_UNIT))
+
+    assert module.ContactModel().unit == "m3/Sm3"
+    assert [module.ContactModel(unit=unit).unit for unit in ("bbl/STB", "bbl/scf")] == [
+        "bbl/STB",
+        "bbl/scf",
+    ]
+
+
+def test_pin_surface_refuses_to_widen_a_property_whose_type_changed():
+    schemas = deepcopy(UNIT_SCHEMAS)
+    schemas["ContactModel"]["properties"]["unit"]["$ref"] = "#/components/schemas/GasFvfUnit"
+
+    with pytest.raises(SystemExit, match=re.escape("ContactModel.unit")):
+        pinned_schemas(schemas, WIDENED_UNIT)
+
+
 @pytest.mark.parametrize(
     "schemas,pins,named",
     [
@@ -588,6 +617,16 @@ def test_pin_surface_refuses_a_substitute_the_schema_no_longer_extends(change):
             SurfacePins(substitutes={"GetCCEExperimentModel": "CCEExperimentModel"}),
             "GetCCEExperimentModel",
         ),
+        (
+            {"FvfUnit": UNIT_SCHEMAS["FvfUnit"], "GasFvfUnit": UNIT_SCHEMAS["GasFvfUnit"]},
+            WIDENED_UNIT,
+            "ContactModel.unit",
+        ),
+        (
+            {"FvfUnit": UNIT_SCHEMAS["FvfUnit"], "ContactModel": UNIT_SCHEMAS["ContactModel"]},
+            WIDENED_UNIT,
+            "ContactModel.unit",
+        ),
     ],
     ids=[
         "const schema missing",
@@ -596,6 +635,8 @@ def test_pin_surface_refuses_a_substitute_the_schema_no_longer_extends(change):
         "required property missing",
         "substituted schema missing",
         "substitute missing",
+        "widened property missing",
+        "widening type missing",
     ],
 )
 def test_pin_surface_refuses_a_pin_whose_schema_or_property_is_gone(schemas, pins, named):

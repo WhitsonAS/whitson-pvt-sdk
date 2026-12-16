@@ -1702,7 +1702,7 @@ class MultiContactExperimentModel(BaseModel):
     density_unit: DensityUnit | None = "g/cm3"
     direction: MultiContactDirection
     equilibrium_volume_unit: LabVolumeUnit | None = "cm3"
-    fvf_gas_unit: FvfUnit | None = "m3/Sm3"
+    fvf_gas_unit: FvfUnit | GasFvfUnit | None = "m3/Sm3"
     fvf_oil_unit: FvfUnit | None = "m3/Sm3"
     gas_oil_ratio_unit: GorUnit | None = "Sm3/Sm3"
     injection_gas_composition: CompositionModel | None = None

@@ -38,6 +38,7 @@ class SurfacePins(BaseModel):
     const_defaults: frozenset[tuple[str, str]] = frozenset()
     required: frozenset[tuple[str, str]] = frozenset()
     substitutes: dict[str, str] = Field(default_factory=dict)
+    widened: dict[tuple[str, str], tuple[str, str]] = Field(default_factory=dict)
 
 
 class Endpoint(BaseModel):
