@@ -59,7 +59,17 @@ build:
 publish-check: build
     uvx twine check dist/*
 
-bump-version version:
+[positional-arguments]
+validate-version version:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    number='(0|[1-9][0-9]*)'
+    if [[ ! "$1" =~ ^${number}\.${number}\.${number}((a|b|rc)${number})?$ ]]; then
+      echo "Use a release version such as 1.4.1 or 2.0.0rc1, without a leading v or leading zeros" >&2
+      exit 1
+    fi
+
+bump-version version: (validate-version version)
     uv version {{quote(version)}}
     uv run python scripts/check_version.py {{quote(version)}}
 
@@ -70,7 +80,7 @@ release-notes version='':
 
 # Create the GitHub release; a pre-release, or a release below the Latest release's major version, is not marked Latest.
 [positional-arguments]
-github-release version target='HEAD':
+github-release version target='HEAD': (validate-version version)
     #!/usr/bin/env bash
     set -euo pipefail
     if [[ "$1" =~ (a|b|rc)[0-9]+$ ]]; then
