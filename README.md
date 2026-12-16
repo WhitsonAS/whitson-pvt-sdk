@@ -422,9 +422,10 @@ script can tell a 404 from a 422; a network failure has neither. Without `--json
 is on the line before `Error:`. Progress messages (the login URL, the device code) go to stderr.
 On a terminal the text is coloured (links, the device code, granted and not granted access,
 `Error:`), URLs are clickable where the terminal supports it, and the login shows a spinner on
-stderr while it waits; stdout and stderr are decided apart. Output to a pipe or file, `--json`,
-`NO_COLOR` set to any non-empty value and `TERM=dumb` get plain text with no escape sequences,
-the same characters as on a terminal; `FORCE_COLOR` turns colour on without a terminal.
+stderr while it waits (where Enter is offered, once Enter is pressed); stdout and stderr are
+decided apart. Output to a pipe or file, `--json`, `NO_COLOR` set to any non-empty value and
+`TERM=dumb` get plain text with no escape sequences, the same characters as on a terminal;
+`FORCE_COLOR` turns colour on without a terminal.
 
 ### Data commands
 

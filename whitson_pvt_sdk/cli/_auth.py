@@ -206,7 +206,7 @@ def login_command(
             )
             method = DeviceLogin()
 
-        with offering(offer) as offer_link, waiting(json_output=json_output) as wait:
+        with waiting(json_output=json_output) as wait, offering(offer, wait) as offer_link:
 
             def show(notice: Notice) -> None:
                 match notice:
@@ -216,7 +216,6 @@ def login_command(
                         else:
                             _show_code(notice)
                         offer_link(notice)
-                        wait("Waiting for the code to be confirmed")
                     case str():
                         note(linked(notice))
                         wait("Waiting for you to sign in in the browser")

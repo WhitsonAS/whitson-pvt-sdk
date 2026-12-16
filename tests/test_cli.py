@@ -1058,19 +1058,42 @@ def _enter_readers() -> list[threading.Thread]:
 
 
 @KEYBOARD
-def test_a_terminal_shows_a_spinner_while_the_code_waits_to_be_confirmed(
-    base_url, httpx2_mock, monkeypatch, store, keyboard
+@pytest.mark.parametrize(
+    ("display", "typed", "spinner"),
+    [(False, b"", True), (True, b"\n", True), (True, b"", False)],
+    ids=["no-offer", "offer-taken", "offer-pending"],
+)
+def test_a_terminal_shows_a_spinner_while_the_code_waits_unless_enter_is_still_offered(
+    base_url, httpx2_mock, monkeypatch, store, keyboard, display, typed, spinner
 ):
     monkeypatch.delenv("NO_COLOR", raising=False)
     monkeypatch.setattr(typer.testing._NamedTextIOWrapper, "isatty", lambda _: True)
-    _device_login_server(base_url, httpx2_mock, monkeypatch)
+    for variable in ("DISPLAY", "WAYLAND_DISPLAY", "BROWSER", "SSH_CONNECTION", "SSH_TTY"):
+        monkeypatch.delenv(variable, raising=False)
+    monkeypatch.setattr(sys, "platform", "linux")
+    _device_login_server(base_url, httpx2_mock, monkeypatch, pending_first=True)
     httpx2_mock.add_response(url=f"{base_url}/external/v2/me", json=ME)
-    keyboard()
+    browser_called = threading.Event()
+    if display:
+        monkeypatch.setenv("DISPLAY", ":0")
+        monkeypatch.setattr(webbrowser, "open", lambda _: browser_called.set() or True)
+
+    def poll(seconds: float) -> None:
+        if typed:
+            browser_called.wait(5)
+            for reader in _enter_readers():
+                reader.join(2)
+
+    monkeypatch.setattr("whitson_pvt_sdk.login.time.sleep", poll)
+    keyboard(typed)
 
     result = runner.invoke(app, ["auth", "login", "--url", base_url, "--device"])
 
     assert result.exit_code == 0, result.stderr
-    assert "Waiting for the code to be confirmed" in result.stderr
+    assert (OFFER in result.stderr) == display
+    assert ("Waiting for the code to be confirmed" in result.stderr) == spinner
+    if display and spinner:
+        assert result.stderr.index(OFFER) < result.stderr.index("Waiting for the code")
     assert "\x1b[" in result.stdout
 
 
@@ -1259,6 +1282,32 @@ with waiting(json_output=False) as show:
     note("a note while waiting")
     show("Waiting B")
 """
+DEVICE_CODE_CHILD = f"""
+import sys, threading, time
+from datetime import UTC, datetime
+from whitson_pvt_sdk.cli._enter import NoOffer, OpenOnEnter, offering
+from whitson_pvt_sdk.cli._output import waiting
+from whitson_pvt_sdk.login import BrowserOpened, DeviceCode
+
+opened = threading.Event()
+offer = (
+    OpenOnEnter(open_browser=lambda _: opened.set() or BrowserOpened())
+    if sys.argv[1] == "offer"
+    else NoOffer()
+)
+code = DeviceCode(
+    verification_uri="{ISSUER}activate",
+    verification_uri_complete=None,
+    user_code="WXYZ-1234",
+    expires_in=600,
+    expires_at=datetime.now(UTC),
+)
+with waiting(json_output=False) as show, offering(offer, show) as offer_link:
+    offer_link(code)
+    if sys.argv[1] == "offer":
+        opened.wait(10)
+    time.sleep(0.3)
+"""
 
 
 def _screen(output: bytes) -> list[str]:
@@ -1285,36 +1334,53 @@ def _screen(output: bytes) -> list[str]:
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="needs a pseudo-terminal")
-def test_a_note_written_while_the_spinner_runs_gets_its_own_line_and_the_spinner_is_erased():
+@pytest.mark.parametrize(
+    ("child", "press_enter", "drawn", "screen"),
+    [
+        ([SPINNING_CHILD], False, "Waiting A", ["a note while waiting"]),
+        ([DEVICE_CODE_CHILD, "offer"], True, "Waiting for the code", [OFFER]),
+        ([DEVICE_CODE_CHILD, "none"], False, "Waiting for the code", []),
+    ],
+    ids=["note-while-spinning", "offer-taken-with-enter", "no-offer"],
+)
+def test_the_spinner_leaves_only_notes_on_the_terminal(child, press_enter, drawn, screen):
     import pty
 
     terminal, child_end = pty.openpty()
     environment = {
         key: value for key, value in os.environ.items() if key not in ("NO_COLOR", "FORCE_COLOR")
     }
-    child = subprocess.run(
-        [sys.executable, "-c", SPINNING_CHILD],
+    process = subprocess.Popen(
+        [sys.executable, "-c", *child],
+        stdin=child_end,
         stdout=subprocess.PIPE,
         stderr=child_end,
         env={**environment, "TERM": "xterm"},
-        timeout=20,
-        check=True,
     )
     os.close(child_end)
     output = b""
-    while select.select([terminal], [], [], 0.2)[0]:
-        try:
-            chunk = os.read(terminal, 65536)
-        except OSError:
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        if select.select([terminal], [], [], 0.2)[0]:
+            try:
+                chunk = os.read(terminal, 65536)
+            except OSError:
+                break
+            if not chunk:
+                break
+            output += chunk
+            if press_enter and OFFER.encode() in output:
+                os.write(terminal, b"\n")
+                press_enter = False
+        elif process.poll() is not None:
             break
-        if not chunk:
-            break
-        output += chunk
     os.close(terminal)
+    stdout, _ = process.communicate(timeout=20)
 
-    assert child.stdout == b""
-    assert b"Waiting A" in output
-    assert [row for row in _screen(output) if row] == ["a note while waiting"]
+    assert process.returncode == 0
+    assert stdout == b""
+    assert drawn.encode() in output
+    assert [row for row in _screen(output) if row] == screen
 
 
 TERMINAL_TITLE = "\x1b]0;x\x07\x9b31m\x9c"

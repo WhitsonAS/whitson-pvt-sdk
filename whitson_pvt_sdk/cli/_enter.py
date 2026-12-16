@@ -4,6 +4,7 @@ import sys
 import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from functools import partial
 
 from pydantic import BaseModel, ConfigDict
 
@@ -30,14 +31,17 @@ BrowserOffer = OpenOnEnter | NoOffer
 
 
 @contextmanager
-def offering(offer: BrowserOffer) -> Iterator[Callable[[DeviceCode], None]]:
+def offering(
+    offer: BrowserOffer, show: Callable[[str], None]
+) -> Iterator[Callable[[DeviceCode], None]]:
     stop = threading.Event()
     watchers: list[threading.Thread] = []
+    spin = partial(show, "Waiting for the code to be confirmed")
 
     def offer_link(code: DeviceCode) -> None:
         match offer:
             case NoOffer():
-                return
+                spin()
             case OpenOnEnter(open_browser=open_browser):
                 note(
                     styled(
@@ -49,7 +53,7 @@ def offering(offer: BrowserOffer) -> Iterator[Callable[[DeviceCode], None]]:
                 link = code.verification_uri_complete or code.verification_uri
                 watcher = threading.Thread(
                     target=_open_on_enter,
-                    args=(link, open_browser, stop),
+                    args=(link, open_browser, stop, spin),
                     name="wpvt-enter",
                     daemon=True,
                 )
@@ -65,7 +69,10 @@ def offering(offer: BrowserOffer) -> Iterator[Callable[[DeviceCode], None]]:
 
 
 def _open_on_enter(
-    link: str, open_browser: Callable[[str], BrowserOpened | NoBrowser], stop: threading.Event
+    link: str,
+    open_browser: Callable[[str], BrowserOpened | NoBrowser],
+    stop: threading.Event,
+    spin: Callable[[], None],
 ) -> None:
     if not _enter_pressed(stop):
         return
@@ -74,6 +81,8 @@ def _open_on_enter(
             pass
         case NoBrowser(reason=reason):
             note(styled(f"{reason}; open the link on any device.", "warning"))
+    if not stop.is_set():
+        spin()
 
 
 def _enter_pressed(stop: threading.Event) -> bool:
