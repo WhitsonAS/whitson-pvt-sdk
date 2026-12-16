@@ -1,4 +1,5 @@
 import json
+import re
 import sys
 from copy import deepcopy
 from importlib.util import module_from_spec, spec_from_file_location
@@ -554,6 +555,54 @@ def test_pin_surface_refuses_a_substitute_the_schema_no_longer_extends(change):
         pinned_schemas(schemas, pins)
 
 
+@pytest.mark.parametrize(
+    "schemas,pins,named",
+    [
+        (
+            {},
+            SurfacePins(const_defaults=frozenset({("SampleImportPayloadModel", "entity_type")})),
+            "SampleImportPayloadModel.entity_type",
+        ),
+        (
+            {"SampleImportPayloadModel": {"type": "object", "properties": {}}},
+            SurfacePins(const_defaults=frozenset({("SampleImportPayloadModel", "entity_type")})),
+            "SampleImportPayloadModel.entity_type",
+        ),
+        (
+            {},
+            SurfacePins(required=frozenset({("GetWellModel", "samples")})),
+            "GetWellModel.samples",
+        ),
+        (
+            {"GetWellModel": {"type": "object"}},
+            SurfacePins(required=frozenset({("GetWellModel", "samples")})),
+            "GetWellModel.samples",
+        ),
+        (
+            {"CCEExperimentModel": EXPERIMENT_SCHEMAS["CCEExperimentModel"]},
+            SurfacePins(substitutes={"GetCCEExperimentModel": "CCEExperimentModel"}),
+            "GetCCEExperimentModel",
+        ),
+        (
+            {"GetCCEExperimentModel": EXPERIMENT_SCHEMAS["GetCCEExperimentModel"]},
+            SurfacePins(substitutes={"GetCCEExperimentModel": "CCEExperimentModel"}),
+            "GetCCEExperimentModel",
+        ),
+    ],
+    ids=[
+        "const schema missing",
+        "const property missing",
+        "required schema missing",
+        "required property missing",
+        "substituted schema missing",
+        "substitute missing",
+    ],
+)
+def test_pin_surface_refuses_a_pin_whose_schema_or_property_is_gone(schemas, pins, named):
+    with pytest.raises(SystemExit, match=re.escape(named)):
+        pinned_schemas(schemas, pins)
+
+
 # ── resource inference ──
 
 
@@ -894,6 +943,22 @@ def test_parse_endpoints_returns_full_model_of_update_answered_by_union():
 
     assert endpoint.public_method_name == "update"
     assert endpoint.response_model == "GetRegionModel"
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda schemas: schemas.pop("GetRegionModel"),
+        lambda schemas: schemas["UpdatedRegionModel"]["anyOf"].pop(),
+    ],
+    ids=["model missing", "model not in the union"],
+)
+def test_parse_endpoints_refuses_an_override_response_the_document_does_not_answer_with(change):
+    spec = updated_region_spec()
+    change(spec["components"]["schemas"])
+
+    with pytest.raises(SystemExit, match=re.escape("PUT /regions/{region_id}")):
+        parse_endpoints("v2", spec)
 
 
 def test_parse_endpoints_allows_bytes_override_without_response_schema():

@@ -79,8 +79,7 @@ def pin_surface(spec: JsonObject, pins: SurfacePins) -> JsonObject:
         schemas[name] = deepcopy(schema)
 
     for schema_name, property_name in pins.const_defaults:
-        schema = schemas[schema_name]
-        prop = schema["properties"][property_name]
+        schema, prop = pinned_property(schemas, schema_name, property_name)
         required = schema.get("required", [])
         if "const" not in prop or "default" in prop or property_name not in required:
             raise SystemExit(f"{schema_name}.{property_name} is no longer a required const")
@@ -88,16 +87,22 @@ def pin_surface(spec: JsonObject, pins: SurfacePins) -> JsonObject:
         schema["required"] = [name for name in required if name != property_name]
 
     for schema_name, property_name in pins.required:
-        schema = schemas[schema_name]
+        schema, _ = pinned_property(schemas, schema_name, property_name)
         required = schema.get("required", [])
-        if property_name not in schema["properties"] or property_name in required:
+        if property_name in required:
             raise SystemExit(f"{schema_name}.{property_name} is no longer an optional property")
         schema["required"] = [*required, property_name]
 
     for name, substitute in pins.substitutes.items():
+        if missing := [schema for schema in (name, substitute) if schema not in schemas]:
+            raise SystemExit(
+                f"{name} no longer extends {substitute}: "
+                f"{', '.join(missing)} is not in the OpenAPI document"
+            )
         schema, kept = schemas.pop(name), schemas[substitute]
         if any(
-            schema["properties"].get(prop) != value for prop, value in kept["properties"].items()
+            schema.get("properties", {}).get(prop) != value
+            for prop, value in kept.get("properties", {}).items()
         ) or not set(kept.get("required", [])) <= set(schema.get("required", [])):
             raise SystemExit(f"{name} no longer extends {substitute}")
     replace_strings(
@@ -108,6 +113,15 @@ def pin_surface(spec: JsonObject, pins: SurfacePins) -> JsonObject:
         },
     )
     return pinned
+
+
+def pinned_property(
+    schemas: JsonObject, schema_name: str, property_name: str
+) -> tuple[JsonObject, JsonObject]:
+    schema = schemas.get(schema_name)
+    if schema is None or property_name not in schema.get("properties", {}):
+        raise SystemExit(f"{schema_name}.{property_name} is not in the OpenAPI document")
+    return schema, schema["properties"][property_name]
 
 
 def replace_strings(value: Any, replacements: dict[str, str]) -> None:
@@ -157,12 +171,11 @@ def parse_endpoints(version: str, spec: dict[str, Any]) -> list[Endpoint]:
                 continue
             _validate_operation(method, raw_path, operation)
             params = [*path_params, *parse_params(operation.get("parameters", []), schemas)]
-            endpoint = apply_override(
-                infer_endpoint(version, method, raw_path, operation, params, spec)
-            )
+            inferred = infer_endpoint(version, method, raw_path, operation, params, spec)
+            endpoint = apply_override(inferred)
             if endpoint.resource in EXCLUDED_RESOURCES:
                 continue
-            _validate_endpoint(endpoint, schemas)
+            _validate_endpoint(endpoint, inferred.response_model, schemas)
             endpoints.append(endpoint)
     return endpoints
 
@@ -287,19 +300,35 @@ def apply_override(endpoint: Endpoint) -> Endpoint:
     return Endpoint.model_validate(data)
 
 
-def _validate_endpoint(endpoint: Endpoint, schemas: JsonObject) -> None:
+def _validate_endpoint(
+    endpoint: Endpoint, inferred_response_model: str | None, schemas: JsonObject
+) -> None:
     if endpoint.return_kind in {"tuple_bytes_filename", "none"}:
         return
+    operation = f"{endpoint.http_method.upper()} {endpoint.path}"
     if endpoint.response_model is None:
         raise SystemExit(
-            f"No response schema for {endpoint.http_method.upper()} {endpoint.path}; "
+            f"No response schema for {operation}; "
             "SDK endpoints require response schemas or an explicit generator override"
         )
+    if endpoint.response_model != inferred_response_model:
+        override = f"Override of {operation} returns {endpoint.response_model}"
+        if endpoint.response_model not in schemas:
+            raise SystemExit(f"{override}, which is not in the OpenAPI document")
+        inferred_schema = schemas.get(inferred_response_model or "", {})
+        members = [
+            member.get("$ref", "").removeprefix(SCHEMA_REF_PREFIX)
+            for member in inferred_schema.get("anyOf", []) + inferred_schema.get("oneOf", [])
+        ]
+        if endpoint.response_model not in members:
+            raise SystemExit(
+                f"{override}, which is not a member of its response {inferred_response_model}"
+            )
     if {"anyOf", "oneOf"} & schemas.get(endpoint.response_model, {}).keys():
         raise SystemExit(
-            f"Response of {endpoint.http_method.upper()} {endpoint.path} is the union "
-            f"{endpoint.response_model}; SDK endpoints validate with model_validate, "
-            "so pick the member to return with an explicit generator override"
+            f"Response of {operation} is the union {endpoint.response_model}; SDK endpoints "
+            "validate with model_validate, so pick the member to return with an explicit "
+            "generator override"
         )
 
 
