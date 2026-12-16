@@ -1081,6 +1081,86 @@ def test_a_terminal_shows_a_spinner_while_the_code_waits_unless_enter_is_still_o
     assert "\x1b[" in result.stdout
 
 
+def test_no_spinner_starts_after_the_login_has_ended(
+    base_url, httpx2_mock, monkeypatch, store, keyboard
+):
+    monkeypatch.setattr(typer.testing._NamedTextIOWrapper, "isatty", lambda _: True)
+    _device_login_server(base_url, httpx2_mock, monkeypatch)
+    identity_checked = threading.Event()
+
+    def me(request: httpx2.Request) -> httpx2.Response:
+        identity_checked.set()
+        return httpx2.Response(200, json=ME)
+
+    def open_once_the_login_has_ended(url: str) -> bool:
+        identity_checked.wait(5)
+        threading.Event().wait(0.5)
+        return True
+
+    httpx2_mock.add_callback(me, url=f"{base_url}/external/v2/me")
+    monkeypatch.setenv("DISPLAY", ":0")
+    monkeypatch.setattr(webbrowser, "open", open_once_the_login_has_ended)
+    keyboard(b"\n")
+
+    result = runner.invoke(app, ["auth", "login", "--url", base_url, "--device"])
+
+    assert result.exit_code == 0, result.stderr
+    assert identity_checked.is_set()
+    assert OFFER in result.stderr
+    assert "Waiting for the code" not in result.stderr
+
+
+@pytest.mark.usefixtures("no_display")
+@pytest.mark.parametrize("display", [True, False], ids=["start-link-not-opened", "no-display"])
+def test_the_spinner_never_says_browser_once_the_login_switched_to_a_code(
+    base_url, httpx2_mock, monkeypatch, store, display
+):
+    monkeypatch.setattr(typer.testing._NamedTextIOWrapper, "isatty", lambda _: True)
+    if display:
+        monkeypatch.setenv("DISPLAY", ":0")
+        monkeypatch.setattr(webbrowser, "open", lambda _: True)
+    clock = iter([1000.0])
+    monkeypatch.setattr("whitson_pvt_sdk.login.time.monotonic", lambda: next(clock, 2000.0))
+    monkeypatch.setattr("whitson_pvt_sdk.login.time.sleep", lambda _: None)
+    httpx2_mock.add_response(url=f"{base_url}/external/v2/auth/config", json=auth_config())
+    httpx2_mock.add_response(url=DISCOVERY, json=PROVIDER)
+
+    def slow_device_authorization(request: httpx2.Request) -> httpx2.Response:
+        threading.Event().wait(0.3)
+        return httpx2.Response(
+            200,
+            json={
+                "device_code": "device-secret",
+                "user_code": "WXYZ-1234",
+                "verification_uri": f"{ISSUER}activate",
+                "expires_in": 600,
+            },
+        )
+
+    httpx2_mock.add_callback(slow_device_authorization, method="POST", url=DEVICE_ENDPOINT)
+    httpx2_mock.add_response(
+        method="POST",
+        url=TOKEN_ENDPOINT,
+        json={
+            "access_token": "stored-access",
+            "refresh_token": "stored-refresh",
+            "token_type": "Bearer",
+            "expires_in": 3600,
+        },
+    )
+    httpx2_mock.add_response(url=f"{base_url}/external/v2/me", json=ME)
+
+    result = runner.invoke(app, ["auth", "login", "--url", base_url])
+
+    assert result.exit_code == 0, result.stderr
+    before, after = result.stderr.split("so logging in with a code instead.")
+    assert ("Waiting for you to sign in in the browser" in before) == display
+    assert "in the browser" not in after
+    assert "Requesting a code" in after
+    assert "Waiting for the code to be confirmed" in after
+    assert OFFER not in result.stderr
+
+
 @pytest.mark.usefixtures("terminal")
 @pytest.mark.parametrize(
     ("typed", "complete_link", "options", "opened_link"),
@@ -1258,6 +1338,15 @@ with waiting(json_output=False) as show:
     note("a note while waiting")
     show("Waiting B")
 """
+INTERRUPTED_CHILD = """
+from whitson_pvt_sdk.cli._output import waiting
+try:
+    with waiting(json_output=False) as show:
+        show("Waiting A")
+        raise KeyboardInterrupt
+except KeyboardInterrupt:
+    pass
+"""
 DEVICE_CODE_CHILD = f"""
 import sys, threading
 from datetime import UTC, datetime
@@ -1316,10 +1405,11 @@ def _screen(output: bytes) -> list[str]:
     ("child", "press_enter", "drawn", "screen"),
     [
         ([SPINNING_CHILD], False, "Waiting A", ["a note while waiting"]),
+        ([INTERRUPTED_CHILD], False, "Waiting A", []),
         ([DEVICE_CODE_CHILD, "offer"], True, "Waiting for the code", [OFFER]),
         ([DEVICE_CODE_CHILD, "none"], False, "Waiting for the code", []),
     ],
-    ids=["note-while-spinning", "offer-taken-with-enter", "no-offer"],
+    ids=["note-while-spinning", "interrupted", "offer-taken-with-enter", "no-offer"],
 )
 def test_the_spinner_leaves_only_notes_on_the_terminal(child, press_enter, drawn, screen):
     import pty
@@ -1355,6 +1445,7 @@ def test_the_spinner_leaves_only_notes_on_the_terminal(child, press_enter, drawn
     assert process.returncode == 0
     assert stdout == b""
     assert drawn.encode() in output
+    assert output.rfind(b"\x1b[?25h") > output.rfind(b"\x1b[?25l") >= 0
     assert [row for row in _screen(output) if row] == screen
 
 

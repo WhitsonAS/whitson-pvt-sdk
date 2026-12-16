@@ -292,7 +292,7 @@ dependencies (httpx2 and pydantic).
 
 | Extra | Adds | For |
 | --- | --- | --- |
-| `cli` | Typer and keyring | `wpvt auth`, the data commands and `wpvt api` |
+| `cli` | Typer, Rich and keyring | `wpvt auth`, the data commands and `wpvt api` |
 | `mcp` | The `cli` extra plus FastMCP | Everything above and `wpvt mcp`, for agent hosts |
 
 ```bash
@@ -356,7 +356,8 @@ Logged out of https://example.pvt.whitson.com; the refresh token was revoked.
   as below), it also offers "Press Enter to open the link in your browser, or open it on any
   device."; Enter opens the link with the code filled in, and the login still completes from
   any other device without it. Any line typed while it waits counts as Enter, once, and is not
-  passed on to the shell. Without
+  passed on to the shell; so does a line typed before the offer appears, which opens the link at
+  once. Ctrl-D at the offer drops it. Without
   `--device` the login uses a code by itself, saying why in one line, when no browser can be
   used: there is no display (`DISPLAY` and `WAYLAND_DISPLAY` unset on Linux, or an SSH session
   without one; setting `BROWSER` names a browser to use anyway), the browser cannot be started,
@@ -632,11 +633,13 @@ Match on all three.
 The method is `DeviceLogin()` or `BrowserLogin(open_browser=...)`, where `open_browser` gets
 the one-time link and returns `BrowserOpened()` or `NoBrowser(reason=...)`; on `NoBrowser`, or
 when the browser has not opened the link after `start_timeout` (60 s), the login continues with
-a code and passes `"<reason>, so logging in with a code instead."` to `output`. `output=`
-receives progress as `Notice`: a line of text, or a `DeviceCode` (`verification_uri`,
-`verification_uri_complete`, `user_code`, `expires_in`, `expires_at` and `message`, the
-sentence to show or pass on; its `link` and `expiry` are the parts of `message` naming the link
-to open and when the code expires).
+a code and passes `CodeInstead(reason=...)` (its `message` is `"<reason>, so logging in with a
+code instead."`) to `output`. `output=`
+receives progress as `Notice`, each with `kind` and `message`, the sentence to show or pass
+on: `BrowserStarted` (`start_url`) once the browser was opened, `CodeInstead` (`reason`) when a
+browser login continues with a code, or a `DeviceCode` (`verification_uri`,
+`verification_uri_complete`, `user_code`, `expires_in` and `expires_at`; its `link` and
+`expiry` are the parts of `message` naming the link to open and when the code expires).
 
 `login()` also takes `verify=`, a function called with the new login before it is stored;
 `login()` returns its result. It receives `NewLogin`: the URL, the new access token as an

@@ -48,6 +48,7 @@ class HTTPTransport:
             auth=CredentialAuth(credential),
             base_url=f"{base_url.rstrip('/')}{API_PREFIX}",
             timeout=timeout,
+            follow_redirects=False,
         )
 
     def close(self) -> None:

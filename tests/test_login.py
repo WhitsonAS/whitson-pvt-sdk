@@ -33,6 +33,8 @@ from whitson_pvt_sdk.login import (
     AudienceChanged,
     BrowserLogin,
     BrowserOpened,
+    BrowserStarted,
+    CodeInstead,
     Confirmation,
     DeviceCode,
     DeviceLogin,
@@ -175,7 +177,9 @@ def test_browser_login_completes_through_the_loopback_callback(base_url, httpx2_
         )
         assert page.headers["Content-Type"] == "text/html; charset=utf-8"
         assert not EXTERNAL_REFERENCE.search(page.body)
-    assert not any(verifier in message or "the-code" in message for message in messages)
+    assert not any(
+        verifier in notice.message or "the-code" in notice.message for notice in messages
+    )
     stored = active_login(store, base_url)
     assert isinstance(new, NewLogin)
     assert new.credential.token == stored.access_token
@@ -320,6 +324,23 @@ def test_a_result_page_is_kept_only_for_the_deployment_the_config_came_from(cont
     config = {**auth_config(), "login_result_url": RESULT_PAGE}
 
     assert AuthConfig.model_validate(config, context=context).login_result_url == kept
+
+
+def test_a_redirected_auth_config_is_not_followed(base_url, httpx2_mock):
+    elsewhere = "https://pvt.example.org/external/v2/auth/config"
+    httpx2_mock.add_response(
+        url=f"{base_url}/external/v2/auth/config", status_code=302, headers={"Location": elsewhere}
+    )
+    httpx2_mock.add_response(
+        url=elsewhere,
+        json={**auth_config(), "login_result_url": "https://pvt.example.org/oauth/complete"},
+        is_optional=True,
+    )
+
+    with pytest.raises(APIError, match="auth/config answered HTTP 302"):
+        login(base_url, DeviceLogin(), output=print, verify=_keep)
+
+    assert [request.url.host for request in httpx2_mock.get_requests()] == ["dev.pvt.whitson.com"]
 
 
 HOSTILE = "<b>x</b><script>alert(1)</script>"
@@ -563,8 +584,10 @@ def test_the_browser_gets_a_one_time_start_link_instead_of_the_login_page(
         "/start",
         {"n"},
     )
-    assert not any("state=" in message or "code_challenge" in message for message in messages)
-    assert opened[0] in messages[0]
+    assert not any(
+        "state=" in notice.message or "code_challenge" in notice.message for notice in messages
+    )
+    assert messages[0] == BrowserStarted(start_url=opened[0])
     assert seen == outcomes
     assert len(authorized) == 1
     assert authorized[0].startswith(f"{AUTHORIZE}?")
@@ -1158,7 +1181,7 @@ def test_browser_login_switches_to_a_code_when_no_browser_reaches_the_listener(
 
     assert len(starts) == 1
     *_, notice, prompt = messages
-    assert notice == f"{switch}, so logging in with a code instead."
+    assert notice == CodeInstead(reason=switch)
     assert isinstance(prompt, DeviceCode)
     assert prompt.user_code == "ABCD-EFGH"
     assert form(httpx2_mock.get_requests(url=TOKEN_ENDPOINT)[0])["device_code"] == (

@@ -106,7 +106,8 @@ class DeviceAuthorization(BaseModel):
 
 
 def oauth_client() -> httpx2.Client:
-    return httpx2.Client(timeout=HTTP_TIMEOUT_SECONDS)
+    # A redirect must not move /auth/config, and with it the result page, off the trusted origin.
+    return httpx2.Client(timeout=HTTP_TIMEOUT_SECONDS, follow_redirects=False)
 
 
 def fetch_auth_config(http: httpx2.Client, base_url: str) -> AuthConfig:

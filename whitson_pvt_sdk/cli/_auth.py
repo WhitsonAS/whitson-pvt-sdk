@@ -41,7 +41,9 @@ from whitson_pvt_sdk.login import (
     AllScopes,
     BrowserLogin,
     BrowserOpened,
+    BrowserStarted,
     ChosenScopes,
+    CodeInstead,
     Confirmation,
     DeviceCode,
     DeviceLogin,
@@ -219,9 +221,13 @@ def login_command(
                         else:
                             _show_code(notice)
                         offer_link(notice)
-                    case str():
-                        note(linked(notice))
+                    case BrowserStarted():
+                        note(linked(notice.message))
                         wait("Waiting for you to sign in in the browser")
+                    case CodeInstead():
+                        # Before the note, which redraws the running spinner below it.
+                        wait("Requesting a code")
+                        note(linked(notice.message))
 
             outcome = login(
                 target,

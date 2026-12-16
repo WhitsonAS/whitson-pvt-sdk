@@ -50,7 +50,9 @@ __all__ = [
     "AudienceChanged",
     "BrowserLogin",
     "BrowserOpened",
+    "BrowserStarted",
     "ChosenScopes",
+    "CodeInstead",
     "Confirmation",
     "DeviceCode",
     "DeviceLogin",
@@ -135,7 +137,31 @@ class DeviceCode(BaseModel):
         return f"Open {self.link} and {action} the code {self.user_code} to log in. {self.expiry}"
 
 
-Notice = str | DeviceCode
+class BrowserStarted(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    kind: Literal["browser_started"] = "browser_started"
+    start_url: str
+
+    @computed_field
+    @property
+    def message(self) -> str:
+        return f"Opened a browser to log in. If it did not open, visit:\n{self.start_url}"
+
+
+class CodeInstead(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    kind: Literal["code_instead"] = "code_instead"
+    reason: str
+
+    @computed_field
+    @property
+    def message(self) -> str:
+        return f"{self.reason}, so logging in with a code instead."
+
+
+Notice = BrowserStarted | CodeInstead | DeviceCode
 
 
 class AllScopes(BaseModel):
@@ -312,7 +338,7 @@ def _sign_in(
         case BrowserLogin():
             match _browser_flow(http, config, provider, requested, method, output):
                 case NoBrowser(reason=reason):
-                    output(f"{reason}, so logging in with a code instead.")
+                    output(CodeInstead(reason=reason))
                     return _device_flow(http, config, provider, requested, output)
                 case TokenResponse() | LoginDenied() | LoginTimedOut() as signed_in:
                     return signed_in
@@ -372,9 +398,7 @@ def _browser_flow(
             case NoBrowser() as unavailable:
                 return unavailable
             case BrowserOpened():
-                output(
-                    f"Opened a browser to log in. If it did not open, visit:\n{server.start_url}"
-                )
+                output(BrowserStarted(start_url=server.start_url))
         outcome = server.wait(method)
     match outcome:
         case _CodeReceived(code=code):
