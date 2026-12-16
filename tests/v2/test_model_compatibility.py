@@ -131,7 +131,7 @@ def test_import_payloads_default_their_entity_type(model, entity_type):
 
 
 @pytest.mark.parametrize("geology_id", GEOLOGY_IDS)
-def test_a_well_s_geology_id_reads_as_an_integer_the_wells_filter_and_update_take(
+def test_a_well_s_geology_id_reads_as_an_integer_an_update_sends_back(
     transport, httpx_mock, geology_id
 ):
     well_json = {
@@ -141,25 +141,12 @@ def test_a_well_s_geology_id_reads_as_an_integer_the_wells_filter_and_update_tak
         geology_id: 3.0,
     }
     httpx_mock.add_response(url=f"{BASE_URL}/wells/1", json=well_json)
-    httpx_mock.add_response(
-        url=f"{BASE_URL}/regions/1/wells?{geology_id}=3",
-        json={"wells": [], "pagination": {"next_cursor": None, "prev_cursor": None}},
-    )
     httpx_mock.add_response(method="PUT", url=f"{BASE_URL}/wells/1", json=well_json)
     wells = Wells(transport)
 
     well = wells.get(1)
-    wells.list(
-        1,
-        formation_id=well.formation_id,
-        formation_zone_id=well.formation_zone_id,
-        field_id=well.field_id,
-        field_segment_id=well.field_segment_id,
-        basin_id=well.basin_id,
-        sub_basin_id=well.sub_basin_id,
-    )
     wells.update(1, UpdateWellModel.model_validate({geology_id: getattr(well, geology_id)}))
 
     read = getattr(well, geology_id)
     assert (type(read), read) == (int, 3)
-    assert json.loads(httpx_mock.get_requests()[-1].content) == {geology_id: 3}
+    assert httpx_mock.get_requests()[-1].content == f'{{"{geology_id}":3.0}}'.encode()

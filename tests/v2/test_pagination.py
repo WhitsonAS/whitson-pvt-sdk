@@ -22,27 +22,38 @@ def test_list_wells_passes_cursor(transport, httpx_mock):
     assert result.pagination.prev_cursor == "prv"
 
 
-def test_list_wells_passes_geology_filters(transport, httpx_mock):
-    httpx_mock.add_response(
-        url=(
-            "https://dev.pvt.whitson.com/external/v2/regions/1/wells"
-            "?basin_id=2&sub_basin_id=3&field_id=4&field_segment_id=5"
-            "&formation_id=6&formation_zone_id=7"
-        ),
-        json=_pagination_json("wells"),
-    )
+@pytest.mark.parametrize("method", ["list", "iterate", "list_all"])
+def test_wells_geology_filters_are_sent_on_every_page(transport, httpx_mock, method):
+    filters = {
+        "basin_id": 2,
+        "sub_basin_id": 3,
+        "field_id": 4,
+        "field_segment_id": 5,
+        "formation_id": 6,
+        "formation_zone_id": 7,
+    }
+    pages = 1 if method == "list" else 2
+    for index in range(pages):
+        query = "&".join(f"{name}={value}" for name, value in filters.items())
+        if index:
+            query += "&cursor=next"
+        httpx_mock.add_response(
+            method="GET",
+            url=f"https://dev.pvt.whitson.com/external/v2/regions/1/wells?{query}",
+            json={
+                "wells": [],
+                "pagination": {
+                    "next_cursor": "next" if index == 0 and pages == 2 else None,
+                    "prev_cursor": None,
+                },
+            },
+        )
 
-    result = Wells(transport).list(
-        region_id=1,
-        basin_id=2,
-        sub_basin_id=3,
-        field_id=4,
-        field_segment_id=5,
-        formation_id=6,
-        formation_zone_id=7,
-    )
+    result = getattr(Wells(transport), method)(region_id=1, **filters)
 
-    assert result.wells == []
+    if method != "list":
+        assert list(result) == []
+    assert len([req for req in httpx_mock.get_requests() if req.method == "GET"]) == pages
 
 
 def test_list_black_oil_tables_passes_cursor(transport, httpx_mock):

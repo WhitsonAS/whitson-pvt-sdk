@@ -14,6 +14,7 @@ from whitson_pvt_sdk.v2.models import (
     MultiContactExperimentModel,
     SlimtubeExperimentModel,
     SwellTestExperimentModel,
+    TBPExperimentModel,
     UpdateSampleItemModel,
     UpdateSampleListModel,
     UpdateSampleModel,
@@ -211,6 +212,7 @@ def experiments_json(pressure_unit):
             "fvf_gas_unit": "bbl/STB",
             "stages": [{"pressure_unit": pressure_unit}],
         },
+        {"type": "TBP", "name": "TBP", "is_primary": True, "cuts": []},
     ]
 
 
@@ -227,7 +229,7 @@ def assert_sample_reads_released_units(sample, pressure_unit):
     assert {name: getattr(sample, name) for name in SAMPLE_PRESSURE_UNIT_FIELDS} == dict.fromkeys(
         SAMPLE_PRESSURE_UNIT_FIELDS, pressure_unit
     )
-    cce, cvd, dle, mss, visco, slimtube, swell, contact = sample.experiments
+    cce, cvd, dle, mss, visco, slimtube, swell, contact, tbp = sample.experiments
     assert isinstance(cce, CCEExperimentModel)
     assert isinstance(cvd, CVDExperimentModel)
     assert isinstance(dle, DLEExperimentModel)
@@ -236,6 +238,7 @@ def assert_sample_reads_released_units(sample, pressure_unit):
     assert isinstance(slimtube, SlimtubeExperimentModel)
     assert isinstance(swell, SwellTestExperimentModel)
     assert isinstance(contact, MultiContactExperimentModel)
+    assert isinstance(tbp, TBPExperimentModel)
     assert [
         cce.pressure_unit,
         cvd.pressure_unit,
@@ -285,6 +288,7 @@ def test_read_experiments_can_be_sent_back_in_an_update(transport, httpx_mock):
         "Slimtube",
         "SwellTest",
         "MultiContact",
+        "TBP",
     ]
     assert all("is_primary" not in experiment for experiment in sent)
 
