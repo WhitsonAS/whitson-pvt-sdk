@@ -1,5 +1,5 @@
 import json
-from typing import get_args
+from typing import get_args, get_type_hints
 
 import pytest
 from pydantic import TypeAdapter
@@ -10,7 +10,15 @@ from whitson_pvt_sdk.v2.models import (
     Experiments,
     FileImportPayloadModel,
     GasFvfUnit,
+    GetBlackOilTableModel,
+    GetFluidModelModel,
+    GetProjectWithFluidModelsModel,
+    GetSampleModel,
+    GetSimpleFluidModelModel,
+    GetWellModel,
+    MolarCompositionModel,
     MultiContactExperimentModel,
+    ProjectSampleModel,
     ReportImportPayloadModel,
     SampleImportPayloadModel,
     TBPExperimentModel,
@@ -80,6 +88,22 @@ def test_multi_contact_sends_the_gas_fvf_unit_of_1_4_0(transport, httpx_mock):
 
     [sent] = json.loads(httpx_mock.get_requests()[-1].content)["experiments"]
     assert sent["fvf_gas_unit"] == "bbl/scf"
+
+
+@pytest.mark.parametrize(
+    "model,field,annotation",
+    [
+        (GetBlackOilTableModel, "feed_composition", MolarCompositionModel),
+        (GetBlackOilTableModel, "injection_composition", MolarCompositionModel | None),
+        (GetFluidModelModel, "adjusted_compositions", list[MolarCompositionModel]),
+        (GetProjectWithFluidModelsModel, "fluid_models", list[GetSimpleFluidModelModel]),
+        (GetProjectWithFluidModelsModel, "samples", list[ProjectSampleModel]),
+        (GetWellModel, "samples", list[GetSampleModel]),
+    ],
+)
+def test_responses_require_the_fields_legacy_credentials_always_receive(model, field, annotation):
+    assert model.model_fields[field].is_required()
+    assert get_type_hints(model)[field] == annotation
 
 
 @pytest.mark.parametrize(

@@ -220,9 +220,13 @@ def test_get_sample_feed_compositions_requires_the_adjusted_compositions_legacy_
         json=fluid_model,
     )
 
-    with pytest.raises(ValidationError, match="adjusted_compositions\n  Field required"):
+    with pytest.raises(ValidationError) as raised:
         Calculations(transport).get_sample_feed_compositions(
             fluid_model_id=123,
             sample_ids=[456],
             source="adjusted_compositions",
         )
+
+    assert [(error["type"], error["loc"]) for error in raised.value.errors()] == [
+        ("missing", ("adjusted_compositions",))
+    ]
