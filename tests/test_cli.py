@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import select
 import subprocess
 import sys
 import threading
@@ -180,7 +181,7 @@ def _scenario(name, base_url, httpx2_mock, monkeypatch, store_login) -> list[str
                 httpx2_mock.add_response(
                     url=f"{base_url}/external/v2/me", json={**ME, "scopes": granted}
                 )
-            return ["auth", "login", "--url", base_url, "--device", "--yes"]
+            return ["auth", "login", "--url", base_url, "--device"]
         case "status":
             store_login(base_url, access="stored-access", refresh="stored-refresh")
             httpx2_mock.add_response(url=f"{base_url}/external/v2/me", json=ME)
@@ -201,6 +202,9 @@ def test_colour_only_on_a_terminal_and_never_changes_the_text(
     monkeypatch.delenv("FORCE_COLOR")
     monkeypatch.setattr(typer.testing._NamedTextIOWrapper, "isatty", lambda _: True)
     monkeypatch.setenv("NO_COLOR", "1")
+    for variable in ("DISPLAY", "WAYLAND_DISPLAY", "BROWSER", "SSH_CONNECTION", "SSH_TTY"):
+        monkeypatch.delenv(variable, raising=False)
+    monkeypatch.setattr(sys, "platform", "linux")
     no_colour = runner.invoke(app, _scenario(name, base_url, httpx2_mock, monkeypatch, store_login))
 
     assert plain.exit_code == coloured.exit_code == no_colour.exit_code
@@ -248,7 +252,10 @@ HOSTILE_SCOPE = "[blue]s[/blue]:read"
 @pytest.mark.parametrize("denied", [False, True], ids=["logged-in", "denied"])
 def test_server_text_is_never_read_as_markup(base_url, httpx2_mock, monkeypatch, store, denied):
     monkeypatch.setenv("FORCE_COLOR", "1")
-    reason = "[bold]You cancelled[/bold] [link=https://evil.example]here[/link]"
+    reason = (
+        "[bold]You cancelled[/bold] [link=https://evil.example]here[/link], "
+        "sign in at https://evil.example/login"
+    )
     refusal = (
         {"status_code": 403, "json": {"error": "access_denied", "error_description": reason}}
         if denied
@@ -275,22 +282,8 @@ def test_server_text_is_never_read_as_markup(base_url, httpx2_mock, monkeypatch,
         assert "  Read       regions, [blue]s[/blue]" in stdout.splitlines()
     links = LINKS.findall(result.stdout + result.stderr)
     assert all(ESCAPE.sub("", shown) == target for target, shown in links)
-    assert "https://evil.example]" not in "".join(target for target, _ in links)
-
-
-def test_a_terminal_shows_a_spinner_while_the_code_waits_to_be_confirmed(
-    base_url, httpx2_mock, monkeypatch, store
-):
-    monkeypatch.delenv("NO_COLOR", raising=False)
-    monkeypatch.setattr(typer.testing._NamedTextIOWrapper, "isatty", lambda _: True)
-    _device_login_server(base_url, httpx2_mock, monkeypatch)
-    httpx2_mock.add_response(url=f"{base_url}/external/v2/me", json=ME)
-
-    result = runner.invoke(app, ["auth", "login", "--url", base_url, "--device", "--yes"])
-
-    assert result.exit_code == 0, result.stderr
-    assert "Waiting for the code to be confirmed" in result.stderr
-    assert "\x1b[" in result.stdout
+    assert not any("evil.example" in target for target, _ in links)
+    assert not re.search(r"\x1b\]8;[^\x1b]*evil", result.stdout + result.stderr)
 
 
 def test_logout_removes_the_login_and_revokes_its_refresh_token(
@@ -1006,6 +999,9 @@ class Keyboard:
         self._closing = threading.Timer(5, self.close)
         self._closing.start()
 
+    def type(self, typed: bytes) -> None:
+        os.write(self._write, typed)
+
     def close(self) -> None:
         self._closing.cancel()
         if self._write >= 0:
@@ -1057,19 +1053,41 @@ def _recorded_polls(monkeypatch, before_first: threading.Event | None = None) ->
     return sleeps
 
 
+def _enter_readers() -> list[threading.Thread]:
+    return [thread for thread in threading.enumerate() if thread.name == "wpvt-enter"]
+
+
+@KEYBOARD
+def test_a_terminal_shows_a_spinner_while_the_code_waits_to_be_confirmed(
+    base_url, httpx2_mock, monkeypatch, store, keyboard
+):
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.setattr(typer.testing._NamedTextIOWrapper, "isatty", lambda _: True)
+    _device_login_server(base_url, httpx2_mock, monkeypatch)
+    httpx2_mock.add_response(url=f"{base_url}/external/v2/me", json=ME)
+    keyboard()
+
+    result = runner.invoke(app, ["auth", "login", "--url", base_url, "--device"])
+
+    assert result.exit_code == 0, result.stderr
+    assert "Waiting for the code to be confirmed" in result.stderr
+    assert "\x1b[" in result.stdout
+
+
 @KEYBOARD
 @pytest.mark.usefixtures("terminal")
 @pytest.mark.parametrize(
-    ("typed", "complete_link", "opened_link"),
+    ("typed", "complete_link", "options", "opened_link"),
     [
-        (b"\n", True, f"{ISSUER}activate?user_code=WXYZ-1234"),
-        (b"\n", False, f"{ISSUER}activate"),
-        (b"", True, None),
+        (b"\n", True, [], f"{ISSUER}activate?user_code=WXYZ-1234"),
+        (b"\n", False, [], f"{ISSUER}activate"),
+        (b"\n", True, ["--yes"], f"{ISSUER}activate?user_code=WXYZ-1234"),
+        (b"", True, [], None),
     ],
-    ids=["enter", "enter-without-complete-link", "never-pressed"],
+    ids=["enter", "enter-without-complete-link", "enter-with-yes", "never-pressed"],
 )
 def test_device_login_at_a_terminal_opens_the_link_when_enter_is_pressed(
-    base_url, httpx2_mock, monkeypatch, store, keyboard, typed, complete_link, opened_link
+    base_url, httpx2_mock, monkeypatch, store, keyboard, typed, complete_link, options, opened_link
 ):
     _device_login_server(
         base_url, httpx2_mock, monkeypatch, complete_link=complete_link, pending_first=True
@@ -1085,7 +1103,7 @@ def test_device_login_at_a_terminal_opens_the_link_when_enter_is_pressed(
     keyboard(typed)
 
     started = time.monotonic()
-    result = runner.invoke(app, ["auth", "login", "--url", base_url, "--device"])
+    result = runner.invoke(app, ["auth", "login", "--url", base_url, "--device", *options])
     elapsed = time.monotonic() - started
 
     assert result.exit_code == 0, result.stderr
@@ -1095,8 +1113,42 @@ def test_device_login_at_a_terminal_opens_the_link_when_enter_is_pressed(
     assert opened == ([] if opened_link is None else [opened_link])
     assert sleeps == [5, 5]
     assert elapsed < 2
+    assert _enter_readers() == []
     assert store.default_url() == base_url
     _no_secrets(result)
+
+
+@KEYBOARD
+@pytest.mark.usefixtures("terminal")
+def test_enter_opens_the_link_once_however_many_lines_are_typed(
+    base_url, httpx2_mock, monkeypatch, store, keyboard
+):
+    _device_login_server(base_url, httpx2_mock, monkeypatch, pending_first=True)
+    httpx2_mock.add_response(url=f"{base_url}/external/v2/me", json=ME)
+    keys = keyboard(b"\n")
+    opened: list[str] = []
+    browser_called = threading.Event()
+
+    def open_once_typed_again(url: str) -> bool:
+        opened.append(url)
+        keys.type(b"\n")
+        browser_called.set()
+        return True
+
+    def poll(seconds: float) -> None:
+        browser_called.wait(5)
+        for reader in _enter_readers():
+            reader.join(2)
+
+    monkeypatch.setenv("DISPLAY", ":0")
+    monkeypatch.setattr(webbrowser, "open", open_once_typed_again)
+    monkeypatch.setattr("whitson_pvt_sdk.login.time.sleep", poll)
+
+    result = runner.invoke(app, ["auth", "login", "--url", base_url, "--device"])
+
+    assert result.exit_code == 0, result.stderr
+    assert opened == [f"{ISSUER}activate?user_code=WXYZ-1234"]
+    assert keys.left_unread() == b"\n"
 
 
 @KEYBOARD
@@ -1132,17 +1184,22 @@ def test_a_browser_that_cannot_be_opened_on_enter_leaves_the_device_login_runnin
 @KEYBOARD
 @pytest.mark.usefixtures("terminal")
 @pytest.mark.parametrize(
-    ("refusal", "message"),
+    ("refusal", "exit_code", "message"),
     [
-        (DENIED, "Error: The login was denied: You cancelled the sign-in. Nothing was stored."),
-        (EXPIRED, "Error: The login timed out after 600 s; nothing was stored."),
+        (DENIED, 3, "Error: The login was denied: You cancelled the sign-in. Nothing was stored."),
+        (EXPIRED, 3, "Error: The login timed out after 600 s; nothing was stored."),
+        (None, 3, "Error: https://dev.pvt.whitson.com rejected the new login: Token revoked."),
     ],
-    ids=["denied", "expired"],
+    ids=["denied", "expired", "identity-check-failed"],
 )
-def test_a_device_login_waiting_for_enter_ends_on_denial_and_expiry_as_before(
-    base_url, httpx2_mock, monkeypatch, store, keyboard, browser, refusal, message
+def test_a_device_login_waiting_for_enter_ends_on_denial_expiry_and_errors_as_before(
+    base_url, httpx2_mock, monkeypatch, store, keyboard, browser, refusal, exit_code, message
 ):
     _device_login_server(base_url, httpx2_mock, monkeypatch, refusal=refusal)
+    if refusal is None:
+        httpx2_mock.add_response(
+            url=f"{base_url}/external/v2/me", status_code=401, json={"message": "Token revoked"}
+        )
     sleeps = _recorded_polls(monkeypatch)
     keyboard()
 
@@ -1150,12 +1207,13 @@ def test_a_device_login_waiting_for_enter_ends_on_denial_and_expiry_as_before(
     result = runner.invoke(app, ["auth", "login", "--url", base_url, "--device"])
 
     assert time.monotonic() - started < 2
-    assert result.exit_code == 3
+    assert result.exit_code == exit_code
     assert OFFER in result.stderr.splitlines()
     assert result.stderr.splitlines()[-1].startswith(message)
     assert browser == []
     assert sleeps == [5]
     assert store.get(base_url) is None
+    assert _enter_readers() == []
 
 
 @KEYBOARD
@@ -1164,10 +1222,9 @@ def test_a_device_login_waiting_for_enter_ends_on_denial_and_expiry_as_before(
     [
         (False, ["--device"]),
         (True, ["--device", "--json"]),
-        (True, ["--device", "--yes"]),
         (True, []),
     ],
-    ids=["piped-stdin", "json", "yes", "browser-route-fallback"],
+    ids=["piped-stdin", "json", "browser-route-fallback"],
 )
 def test_no_enter_offer_without_a_person_at_a_terminal_asking_for_a_code(
     base_url, httpx2_mock, monkeypatch, store, keyboard, at_terminal, options
@@ -1195,7 +1252,72 @@ def test_no_enter_offer_without_a_person_at_a_terminal_asking_for_a_code(
     assert store.default_url() == base_url
 
 
-TERMINAL_TITLE = "\x1b]0;x\x07"
+SPINNING_CHILD = """
+from whitson_pvt_sdk.cli._output import note, waiting
+with waiting(json_output=False) as show:
+    show("Waiting A")
+    note("a note while waiting")
+    show("Waiting B")
+"""
+
+
+def _screen(output: bytes) -> list[str]:
+    text = re.sub(r"\x1b\[[0-9;]*m|\x1b\[\?25[hl]", "", output.decode())
+    rows, row, column = [""], 0, 0
+    for token in re.findall(r"\x1b\[2K|\x1b\[1A|\x1b\[[0-9;]*[A-Za-z]|.", text, re.DOTALL):
+        match token:
+            case "\x1b[2K":
+                rows[row], column = "", 0
+            case "\x1b[1A":
+                row = max(0, row - 1)
+            case "\r":
+                column = 0
+            case "\n":
+                row, column = row + 1, 0
+                rows.extend([""] * (row + 1 - len(rows)))
+            case _ if token.startswith("\x1b"):
+                raise AssertionError(f"unexpected control sequence {token!r}")
+            case _:
+                current = rows[row].ljust(column)
+                rows[row] = current[:column] + token + current[column + 1 :]
+                column += 1
+    return rows
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs a pseudo-terminal")
+def test_a_note_written_while_the_spinner_runs_gets_its_own_line_and_the_spinner_is_erased():
+    import pty
+
+    terminal, child_end = pty.openpty()
+    environment = {
+        key: value for key, value in os.environ.items() if key not in ("NO_COLOR", "FORCE_COLOR")
+    }
+    child = subprocess.run(
+        [sys.executable, "-c", SPINNING_CHILD],
+        stdout=subprocess.PIPE,
+        stderr=child_end,
+        env={**environment, "TERM": "xterm"},
+        timeout=20,
+        check=True,
+    )
+    os.close(child_end)
+    output = b""
+    while select.select([terminal], [], [], 0.2)[0]:
+        try:
+            chunk = os.read(terminal, 65536)
+        except OSError:
+            break
+        if not chunk:
+            break
+        output += chunk
+    os.close(terminal)
+
+    assert child.stdout == b""
+    assert b"Waiting A" in output
+    assert [row for row in _screen(output) if row] == ["a note while waiting"]
+
+
+TERMINAL_TITLE = "\x1b]0;x\x07\x9b31m\x9c"
 
 
 @pytest.mark.parametrize(
@@ -1220,9 +1342,12 @@ TERMINAL_TITLE = "\x1b]0;x\x07"
     ],
     ids=["list-and-cursor", "me", "server-error"],
 )
+@pytest.mark.parametrize("colour", [False, True], ids=["plain", "colour"])
 def test_server_text_cannot_send_control_sequences_to_the_terminal(
-    base_url, httpx2_mock, monkeypatch, argv, route, response
+    base_url, httpx2_mock, monkeypatch, argv, route, response, colour
 ):
+    if colour:
+        monkeypatch.setenv("FORCE_COLOR", "1")
     monkeypatch.setenv("WHITSON_PVT_URL", base_url)
     monkeypatch.setenv("WHITSON_PVT_TOKEN", "env-token")
     httpx2_mock.add_response(url=f"{base_url}/external/v2/{route}", **response)
@@ -1230,8 +1355,9 @@ def test_server_text_cannot_send_control_sequences_to_the_terminal(
     result = runner.invoke(app, argv)
 
     output = result.stdout + result.stderr
-    assert "\x1b" not in output and "\x07" not in output
-    assert "\\x1b]0;x\\x07" in output
+    assert colour or "\x1b" not in output
+    assert not any(raw in output for raw in ("\x1b]0;", "\x07", "\x9b", "\x9c"))
+    assert "\\x1b]0;x\\x07\\x9b31m\\x9c" in output
 
 
 @pytest.mark.parametrize(

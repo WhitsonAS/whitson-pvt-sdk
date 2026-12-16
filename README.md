@@ -341,8 +341,9 @@ Logged out of https://example.pvt.whitson.com; the refresh token was revoked.
   command line that other users of the machine can read; if that link is opened a second time,
   the login stops, since another program may have used it first. Only a callback carrying this
   login's `state` ends the wait; any other request to the listener is answered 400 or 404 and
-  ignored. When the deployment's `/external/v2/auth/config` names a `login_result_url` on its
-  own scheme, host and port (with no user name, query or fragment), the callback that ends the
+  ignored. When the deployment's `/external/v2/auth/config` names a `login_result_url` that is
+  exactly the deployment's own scheme, host and port followed by a plain ASCII path (no user
+  name, query, fragment, percent-encoding, empty or dot segment), the callback that ends the
   login redirects the browser there with only `?result=logged_in`, `cancelled` or `failed`, so
   the result shows on the deployment's own page; nothing from the request goes into that
   redirect. Otherwise, and for every other request, the listener answers with its own pages:
@@ -350,10 +351,12 @@ Logged out of https://example.pvt.whitson.com; the refresh token was revoked.
   `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'`. The browser's own
   output is kept off the terminal.
   `--device` logs in with a code instead: open the link it prints on any device, confirm the
-  code and sign in there; the command waits until you do or the code expires. At a terminal
-  where a browser can be opened (and without `--json` or `--yes`), it also offers "Press Enter
-  to open the link in your browser, or open it on any device."; Enter opens the link with the
-  code filled in, and the login still completes from any other device without it. Without
+  code and sign in there; the command waits until you do or the code expires. When stdin and
+  stderr are a terminal, `--json` is not given and a browser can be opened here (the same check
+  as below), it also offers "Press Enter to open the link in your browser, or open it on any
+  device."; Enter opens the link with the code filled in, and the login still completes from
+  any other device without it. Any line typed while it waits counts as Enter, once, and is not
+  passed on to the shell. Without
   `--device` the login uses a code by itself, saying why in one line, when no browser can be
   used: there is no display (`DISPLAY` and `WAYLAND_DISPLAY` unset on Linux, or an SSH session
   without one; setting `BROWSER` names a browser to use anyway), the browser cannot be started,

@@ -6,7 +6,6 @@ from typing import Annotated, Literal, get_args
 
 import typer
 from pydantic import BaseModel, ConfigDict, computed_field
-from rich.text import Text
 
 from whitson_pvt_sdk._store import KEYRING_SERVICE, keyring_names
 from whitson_pvt_sdk.auth import (
@@ -23,7 +22,9 @@ from whitson_pvt_sdk.cli._enter import BrowserOffer, NoOffer, OpenOnEnter, offer
 from whitson_pvt_sdk.cli._output import (
     JsonOption,
     Role,
+    Styled,
     emit,
+    joined,
     line,
     linked,
     marked,
@@ -118,9 +119,10 @@ def login_command(
         bool,
         typer.Option(
             "--device",
-            help="Log in with a code confirmed in a browser on any device; at a terminal, "
-            "Enter opens the link in this machine's browser. Used without this option too when "
-            "no browser can be opened here or no terminal is attached.",
+            help="Log in with a code confirmed in a browser on any device. At a terminal, "
+            "without --json and where a browser can be opened here, pressing Enter opens the "
+            "link in this machine's browser. Used without this option too when no browser can "
+            "be opened here or no terminal is attached.",
         ),
     ] = False,
     email: Annotated[
@@ -193,7 +195,7 @@ def login_command(
         offer: BrowserOffer = NoOffer()
         if device:
             method: LoginMethod = DeviceLogin()
-            if interactive and not (json_output or yes) and _no_display() is None:
+            if interactive and not json_output and _no_display() is None:
                 offer = OpenOnEnter(open_browser=_open_browser)
         elif interactive:
             method = BrowserLogin(open_browser=_open_browser)
@@ -252,7 +254,7 @@ def login_command(
             )
         emit(
             report,
-            Text("\n").join(
+            joined(
                 [
                     line(
                         "Logged in to ",
@@ -276,7 +278,7 @@ def status_command(url: UrlOption = None, json_output: JsonOption = False) -> No
         identity = _identity(resolved.credential, target, resolved)
         emit(
             StatusReport(url=target, credential=credential, identity=identity),
-            Text("\n").join(
+            joined(
                 [
                     line(styled("Deployment:", "label"), " ", styled(target, "link")),
                     line(styled("Credential:", "label"), f" {_describe(credential)}"),
@@ -313,7 +315,7 @@ def logout_command(
         ]
         emit(
             LogoutReport(removed=removed),
-            Text("\n").join(lines) if lines else "No stored login to remove.",
+            joined(lines) if lines else "No stored login to remove.",
             json_output=json_output,
         )
 
@@ -378,10 +380,10 @@ def _login_report(new: NewLogin, *, email: str | None) -> LoginReport:
     )
 
 
-def _granted(report: LoginReport) -> list[Text]:
+def _granted(report: LoginReport) -> list[Styled]:
     granted = _grouped(report.granted, "success")
     lines = [
-        Text(""),
+        line(),
         *(
             [styled("Granted access:", "label"), *granted]
             if granted
@@ -390,7 +392,7 @@ def _granted(report: LoginReport) -> list[Text]:
     ]
     if report.not_granted:
         lines += [
-            Text(""),
+            line(),
             styled(
                 "Not granted (not allowed during sign-in, or not allowed by your role):", "warning"
             ),
@@ -398,7 +400,7 @@ def _granted(report: LoginReport) -> list[Text]:
         ]
     if any(_kind(scope)[0] == "Write" for scope in report.not_granted):
         lines += [
-            Text(""),
+            line(),
             styled(
                 "To get write access, run `wpvt auth login` again and allow it on the page that "
                 "opens after you sign in, where you choose what wpvt can do; it is offered only "
@@ -447,7 +449,7 @@ def _kind(scope: str) -> tuple[_Group, str]:
             return "Other", scope
 
 
-def _grouped(scopes: list[str], role: Role) -> list[Text]:
+def _grouped(scopes: list[str], role: Role) -> list[Styled]:
     groups: dict[_Group, list[str]] = {}
     for scope in scopes:
         group, name = _kind(scope)
@@ -499,7 +501,7 @@ def _person(identity: ApiTokenIdentity | UserTokenIdentity) -> str:
     return f"{identity.name or f'user {identity.user_id}'}{email} (role: {identity.role})"
 
 
-def _access(identity: Identity) -> list[Text]:
+def _access(identity: Identity) -> list[Styled]:
     match identity:
         case ApiTokenIdentity() | UserTokenIdentity():
             grouped = _grouped(identity.scopes, "success")

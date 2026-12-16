@@ -1,15 +1,18 @@
 import logging
 import os
 import re
-from collections.abc import Callable, Iterator
+import sys
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
-from typing import Annotated, Literal
+from functools import cache
+from typing import Annotated, Literal, TextIO
 
 import typer
 from pydantic import BaseModel
 from pydantic import ValidationError as PydanticValidationError
 from rich.console import Console
-from rich.status import Status
+from rich.live import Live
+from rich.spinner import Spinner
 from rich.style import Style
 from rich.text import Text
 
@@ -46,6 +49,8 @@ class ResponseErrorReport(ErrorReport):
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 _URL = re.compile(r"https?://[^\s`'\"<>\[\]]*[^\s`'\"<>\[\].,;:)]")
 
+Styled = Text
+
 Role = Literal["success", "warning", "error", "label", "emphasis", "muted", "link"]
 
 _ROLES: dict[Role, Style] = {
@@ -73,6 +78,10 @@ def line(*parts: str | Text) -> Text:
     return Text.assemble(
         *(Text(_printable(part)) if isinstance(part, str) else part for part in parts)
     )
+
+
+def joined(lines: Iterable[Text]) -> Text:
+    return Text("\n").join(lines)
 
 
 def marked(text: str, marks: dict[str, Role]) -> Text:
@@ -106,8 +115,16 @@ def emit(report: BaseModel, text: str | Text, *, json_output: bool) -> None:
 
 
 def _console(*, err: bool) -> Console:
+    stream = sys.stderr if err else sys.stdout
+    # While the spinner runs, sys.stderr is Rich's proxy: notes must go to the Console that owns
+    # the spinner, so that they print above it instead of into its line.
+    return _console_on(getattr(stream, "rich_proxied_file", stream))
+
+
+@cache
+def _console_on(stream: TextIO) -> Console:
     return Console(
-        stderr=err,
+        file=stream,
         color_system=None if os.environ.get("NO_COLOR") else "auto",
         highlight=False,
         markup=False,
@@ -128,24 +145,22 @@ def _write(message: str | Text, *, err: bool) -> None:
 @contextmanager
 def waiting(*, json_output: bool) -> Iterator[Callable[[str], None]]:
     console = _console(err=True)
-    spins = not json_output and console.color_system is not None and console.file.isatty()
-    status: Status | None = None
+    if json_output or console.color_system is None or not console.file.isatty():
+        yield lambda _: None
+        return
+    spinner = Spinner("line")
+    live = Live(
+        spinner, console=console, transient=True, refresh_per_second=12.5, redirect_stdout=False
+    )
 
     def show(activity: str) -> None:
-        nonlocal status
-        if not spins:
-            return
-        if status is None:
-            status = console.status(activity, spinner="line")
-            status.start()
-        else:
-            status.update(activity)
+        spinner.update(text=activity)
+        live.start(refresh=True)
 
     try:
         yield show
     finally:
-        if status is not None:
-            status.stop()
+        live.stop()
 
 
 def emit_data(data: BaseModel) -> None:
@@ -173,7 +188,7 @@ def reporting(*, json_output: bool) -> Iterator[None]:
         if json_output:
             typer.echo(report.model_dump_json(), err=True)
         else:
-            note(line(styled("Error:", "error"), " ", linked(report.message)))
+            note(line(styled("Error:", "error"), f" {report.message}"))
         raise typer.Exit(_exit_code(report.error)) from None
     finally:
         _SDK_LOGGER.removeHandler(log_handler)

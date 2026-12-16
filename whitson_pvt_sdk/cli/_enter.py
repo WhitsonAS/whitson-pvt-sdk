@@ -48,7 +48,10 @@ def offering(offer: BrowserOffer) -> Iterator[Callable[[DeviceCode], None]]:
                 note("")
                 link = code.verification_uri_complete or code.verification_uri
                 watcher = threading.Thread(
-                    target=_open_on_enter, args=(link, open_browser, stop), daemon=True
+                    target=_open_on_enter,
+                    args=(link, open_browser, stop),
+                    name="wpvt-enter",
+                    daemon=True,
                 )
                 watcher.start()
                 watchers.append(watcher)
@@ -75,7 +78,8 @@ def _open_on_enter(
 
 def _enter_pressed(stop: threading.Event) -> bool:
     # Never a blocking read: a read still pending when the login ends would take the next line
-    # typed at the shell. Each check waits at most _CHECK_SECONDS, so the login ends that soon.
+    # typed at the shell. Each check waits at most _CHECK_SECONDS, so the login ends that soon,
+    # and nothing is read once the login has ended.
     if sys.platform == "win32":
         while not stop.is_set():
             while msvcrt.kbhit():
@@ -85,6 +89,6 @@ def _enter_pressed(stop: threading.Event) -> bool:
         return False
     while not stop.is_set():
         ready, _, _ = select.select([sys.stdin], [], [], _CHECK_SECONDS)
-        if ready:
+        if ready and not stop.is_set():
             return bool(os.read(sys.stdin.fileno(), 1024))
     return False

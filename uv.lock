@@ -2052,11 +2052,13 @@ dependencies = [
 [package.optional-dependencies]
 cli = [
     { name = "keyring" },
+    { name = "rich" },
     { name = "typer" },
 ]
 mcp = [
     { name = "fastmcp" },
     { name = "keyring" },
+    { name = "rich" },
     { name = "typer" },
 ]
 
@@ -2069,6 +2071,7 @@ dev = [
     { name = "prek" },
     { name = "pytest" },
     { name = "python-dotenv" },
+    { name = "rich" },
     { name = "ruff" },
     { name = "ty" },
     { name = "typer" },
@@ -2080,6 +2083,7 @@ requires-dist = [
     { name = "httpx2", specifier = ">=2.15.1" },
     { name = "keyring", marker = "extra == 'cli'", specifier = ">=25.0" },
     { name = "pydantic", specifier = ">=2.12.0" },
+    { name = "rich", marker = "extra == 'cli'", specifier = ">=10.11.0" },
     { name = "typer", marker = "extra == 'cli'", specifier = ">=0.29.0" },
     { name = "whitson-pvt-sdk", extras = ["cli"], marker = "extra == 'mcp'" },
 ]
@@ -2094,6 +2098,7 @@ dev = [
     { name = "prek", specifier = ">=0.3.13" },
     { name = "pytest", specifier = ">=9.0.3" },
     { name = "python-dotenv", specifier = ">=1.2.0" },
+    { name = "rich", specifier = ">=10.11.0" },
     { name = "ruff", specifier = ">=0.15.12" },
     { name = "ty", specifier = ">=0.0.34" },
     { name = "typer", specifier = ">=0.29.0" },
