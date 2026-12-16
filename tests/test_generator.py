@@ -584,6 +584,38 @@ def test_pin_surface_refuses_to_widen_a_property_whose_type_changed():
         pinned_schemas(schemas, WIDENED_UNIT)
 
 
+NUMBER_ID_SCHEMAS: dict[str, Any] = {
+    "GetWellModel": {
+        "type": "object",
+        "properties": {"basin_id": {"anyOf": [{"type": "number"}, {"type": "null"}]}},
+    }
+}
+INTEGER_BASIN_ID = SurfacePins(integers=frozenset({("GetWellModel", "basin_id")}))
+
+
+def test_pin_surface_reads_a_number_property_as_an_integer(tmp_path):
+    module = import_generated_models(tmp_path, pinned_schemas(NUMBER_ID_SCHEMAS, INTEGER_BASIN_ID))
+
+    read = [
+        module.GetWellModel.model_validate({"basin_id": 3.0}).basin_id,
+        module.GetWellModel().basin_id,
+    ]
+    assert [(type(value), value) for value in read] == [(int, 3), (type(None), None)]
+
+
+@pytest.mark.parametrize(
+    "basin_id",
+    [{"anyOf": [{"type": "integer"}, {"type": "null"}]}, {"type": "number"}],
+    ids=["integer", "not nullable"],
+)
+def test_pin_surface_refuses_to_read_as_an_integer_a_property_no_longer_number_or_null(basin_id):
+    schemas = deepcopy(NUMBER_ID_SCHEMAS)
+    schemas["GetWellModel"]["properties"]["basin_id"] = basin_id
+
+    with pytest.raises(SystemExit, match=re.escape("GetWellModel.basin_id")):
+        pinned_schemas(schemas, INTEGER_BASIN_ID)
+
+
 @pytest.mark.parametrize(
     "schemas,pins,named",
     [
@@ -627,6 +659,8 @@ def test_pin_surface_refuses_to_widen_a_property_whose_type_changed():
             WIDENED_UNIT,
             "ContactModel.unit",
         ),
+        ({}, INTEGER_BASIN_ID, "GetWellModel.basin_id"),
+        ({"GetWellModel": {"type": "object"}}, INTEGER_BASIN_ID, "GetWellModel.basin_id"),
     ],
     ids=[
         "const schema missing",
@@ -637,6 +671,8 @@ def test_pin_surface_refuses_to_widen_a_property_whose_type_changed():
         "substitute missing",
         "widened property missing",
         "widening type missing",
+        "integer schema missing",
+        "integer property missing",
     ],
 )
 def test_pin_surface_refuses_a_pin_whose_schema_or_property_is_gone(schemas, pins, named):

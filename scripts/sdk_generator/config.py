@@ -92,6 +92,18 @@ SURFACE_PINS = SurfacePins(
         "GetMultiContactExperimentModel": "MultiContactExperimentModel",
     },
     widened={("MultiContactExperimentModel", "fvf_gas_unit"): ("FvfUnit", "GasFvfUnit")},
+    integers=frozenset(
+        (schema, f"{geology}_id")
+        for schema in ("GetWellModel", "GetWellSimpleModel")
+        for geology in (
+            "formation",
+            "formation_zone",
+            "field",
+            "field_segment",
+            "basin",
+            "sub_basin",
+        )
+    ),
 )
 
 RESOURCE_CLASS_NAMES = {

@@ -117,6 +117,12 @@ def pin_surface(spec: JsonObject, pins: SurfacePins) -> JsonObject:
             )
         prop["anyOf"] = [{"$ref": prop.pop("$ref")}, {"$ref": f"{SCHEMA_REF_PREFIX}{kept_type}"}]
 
+    for schema_name, property_name in pins.integers:
+        _, prop = pinned_property(schemas, schema_name, property_name)
+        if prop.get("anyOf") != [{"type": "number"}, {"type": "null"}]:
+            raise SystemExit(f"{schema_name}.{property_name} is no longer number | null")
+        prop["anyOf"] = [{"type": "integer"}, {"type": "null"}]
+
     replace_strings(
         pinned,
         {

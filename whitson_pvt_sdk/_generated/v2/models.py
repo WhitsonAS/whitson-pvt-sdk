@@ -1202,42 +1202,42 @@ class GetSimpleFluidModelModel(BaseModel):
 
 
 class GetWellModel(BaseModel):
-    basin_id: float | None = None
+    basin_id: int | None = None
     basin_name: str | None
-    field_id: float | None = None
+    field_id: int | None = None
     field_name: str | None
-    field_segment_id: float | None = None
+    field_segment_id: int | None = None
     field_segment_name: str | None
-    formation_id: float | None = None
+    formation_id: int | None = None
     formation_name: str | None
-    formation_zone_id: float | None = None
+    formation_zone_id: int | None = None
     formation_zone_name: str | None
     id: int
     location: dict[str, Any] | None = None
     name: str | None = None
     region_id: int | None = None
     samples: list[GetSampleModel]
-    sub_basin_id: float | None = None
+    sub_basin_id: int | None = None
     sub_basin_name: str | None
     uwi: str | None = None
 
 
 class GetWellSimpleModel(BaseModel):
-    basin_id: float | None = None
+    basin_id: int | None = None
     basin_name: str | None
-    field_id: float | None = None
+    field_id: int | None = None
     field_name: str | None
-    field_segment_id: float | None = None
+    field_segment_id: int | None = None
     field_segment_name: str | None
-    formation_id: float | None = None
+    formation_id: int | None = None
     formation_name: str | None
-    formation_zone_id: float | None = None
+    formation_zone_id: int | None = None
     formation_zone_name: str | None
     id: int
     location: dict[str, Any] | None = None
     name: str | None = None
     region_id: int | None = None
-    sub_basin_id: float | None = None
+    sub_basin_id: int | None = None
     sub_basin_name: str | None
     uwi: str | None = None
 
