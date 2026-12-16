@@ -342,16 +342,8 @@ class _StateMismatch(BaseModel):
     model_config = ConfigDict(frozen=True)
 
 
-class _CallbackTimedOut(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-
-class _BrowserNotReached(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-
 _Listening = _AwaitingStart | _Started
-_Finished = _CodeReceived | _AuthorizationRefused | _StartedTwice
+_Finished = _CodeReceived | LoginDenied | _AuthorizationRefused | _StartedTwice
 
 
 def _browser_flow(
@@ -399,8 +391,6 @@ def _browser_flow(
                     return token
                 case OAuthError() as error:
                     raise _refused(error)
-        case _AuthorizationRefused(error=OAuthError(error="access_denied") as error):
-            return LoginDenied(reason=error.error_description)
         case _AuthorizationRefused(error=error):
             raise _refused(error)
         case _StartedTwice():
@@ -408,13 +398,8 @@ def _browser_flow(
                 "The login link was opened more than once, so another program on this machine "
                 "may have used it first; the login was stopped. Log in again."
             )
-        case _CallbackTimedOut():
-            return LoginTimedOut(seconds=math.ceil(method.timeout))
-        case _BrowserNotReached():
-            return NoBrowser(
-                reason=f"The browser did not open the login link within "
-                f"{method.start_timeout:.0f} s"
-            )
+        case LoginDenied() | LoginTimedOut() | NoBrowser() as unfinished:
+            return unfinished
 
 
 def _refused(error: OAuthError) -> LoginError:
@@ -471,18 +456,16 @@ class _CallbackServer(HTTPServer):
         self.expected_nonce = nonce
         self.redirect_uri = f"{origin}/callback"
         self.start_url = f"{origin}/start?n={nonce}"
-        self.authorize = authorize
+        self.expected_state = authorize.state
+        self.authorize_url = authorize.url(self.redirect_uri)
         self.phase: _Listening | _Finished = _AwaitingStart()
-
-    def authorize_url(self) -> str:
-        return self.authorize.url(self.redirect_uri)
 
     def server_bind(self) -> None:
         socketserver.TCPServer.server_bind(self)
         self.server_name = "127.0.0.1"
         self.server_port = self.server_address[1]
 
-    def wait(self, method: BrowserLogin) -> _Finished | _CallbackTimedOut | _BrowserNotReached:
+    def wait(self, method: BrowserLogin) -> _Finished | LoginTimedOut | NoBrowser:
         opened = time.monotonic()
         deadline = opened + method.timeout
         start_deadline = opened + method.start_timeout
@@ -490,15 +473,20 @@ class _CallbackServer(HTTPServer):
             now = time.monotonic()
             match self.phase:
                 case _AwaitingStart() if now >= start_deadline:
-                    return _BrowserNotReached()
+                    return NoBrowser(
+                        reason=f"The browser did not open the login link within "
+                        f"{method.start_timeout:.0f} s"
+                    )
                 case _AwaitingStart():
                     until = min(deadline, start_deadline)
                 case _Started():
                     until = deadline
-                case _CodeReceived() | _AuthorizationRefused() | _StartedTwice() as finished:
+                case (
+                    _CodeReceived() | LoginDenied() | _AuthorizationRefused() | _StartedTwice()
+                ) as finished:
                     return finished
             if now >= deadline:
-                return _CallbackTimedOut()
+                return LoginTimedOut(seconds=math.ceil(method.timeout))
             self.timeout = until - now
             self.handle_request()
 
@@ -513,7 +501,7 @@ class _CallbackHandler(BaseHTTPRequestHandler):
         match (target.path, self.server.phase):
             case ("/start", _AwaitingStart()) if self._nonce_matches(query):
                 self.server.phase = _Started()
-                self._redirect(self.server.authorize_url())
+                self._redirect(self.server.authorize_url)
             case ("/start", _Started()) if self._nonce_matches(query):
                 self.server.phase = _StartedTwice()
                 self._page("link_used")
@@ -529,14 +517,14 @@ class _CallbackHandler(BaseHTTPRequestHandler):
         return _matches(_single(query, "n"), self.server.expected_nonce)
 
     def _callback(self, query: dict[str, list[str]]) -> None:
-        match _parse_callback(query, self.server.authorize.state):
+        match _parse_callback(query, self.server.expected_state):
             case _StateMismatch():
                 self._page("other_login")
             case SecretStr() as code:
                 self.server.phase = _CodeReceived(code=code)
                 self._page("logged_in")
-            case OAuthError(error="access_denied") as error:
-                self.server.phase = _AuthorizationRefused(error=error)
+            case OAuthError(error="access_denied", error_description=reason):
+                self.server.phase = LoginDenied(reason=reason)
                 self._page("login_cancelled")
             case OAuthError() as error:
                 self.server.phase = _AuthorizationRefused(error=error)

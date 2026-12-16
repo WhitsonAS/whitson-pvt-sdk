@@ -5,7 +5,7 @@ from functools import partial
 from typing import Annotated, Literal, get_args
 
 import typer
-from pydantic import BaseModel, computed_field
+from pydantic import BaseModel, ConfigDict, computed_field
 
 from whitson_pvt_sdk._store import KEYRING_SERVICE, keyring_names
 from whitson_pvt_sdk.auth import (
@@ -67,6 +67,8 @@ UrlOption = Annotated[
 
 
 class LoginReport(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
     url: str
     identity: Identity
     granted: list[str]

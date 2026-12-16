@@ -90,15 +90,12 @@ def login_page(outcome: Outcome) -> Page:
     )
     return Page(
         status=text.status,
-        body=_document(text.heading, f"{mark}<h1>{text.heading}</h1><p>{text.line}</p>"),
+        body=(
+            '<!doctype html><html lang="en"><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width,initial-scale=1">'
+            '<meta name="color-scheme" content="light dark">'
+            f"<title>{text.heading} - whitsonPVT</title><style>{_STYLE}</style>"
+            f'<main><p class="brand">whitsonPVT</p>{mark}<h1>{text.heading}</h1>'
+            f"<p>{text.line}</p></main></html>"
+        ).encode(),
     )
-
-
-def _document(title: str, content: str) -> bytes:
-    return (
-        '<!doctype html><html lang="en"><meta charset="utf-8">'
-        '<meta name="viewport" content="width=device-width,initial-scale=1">'
-        '<meta name="color-scheme" content="light dark">'
-        f"<title>{title} - whitsonPVT</title><style>{_STYLE}</style>"
-        f'<main><p class="brand">whitsonPVT</p>{content}</main></html>'
-    ).encode()
