@@ -308,11 +308,15 @@ $ wpvt auth login --url https://example.pvt.whitson.com
 Opened a browser to log in. If it did not open, visit:
 http://127.0.0.1:52817/start?n=...
 Logged in to https://example.pvt.whitson.com as Ada Lovelace <ada@example.com> (role: project_editor). This login is now the default.
+
 Granted access:
   Read       regions, wells, samples, projects, fluid-models, reports
   Calculate  calculations
   Feedback   feedback
-Not granted: regions:write, wells:write, samples:write, imports:write (not allowed during sign-in, or not allowed by your role).
+
+Not granted (not allowed during sign-in, or not allowed by your role):
+  Write      regions, wells, samples, imports
+
 To get write access, run `wpvt auth login` again and allow it on the page that opens after you sign in, where you choose what wpvt can do; it is offered only when your role allows it. If no such page opened, this deployment does not offer write access to wpvt; ask its administrator.
 
 $ wpvt auth status
@@ -413,6 +417,11 @@ take `--json`: one JSON document on stdout; errors go to stderr, as one JSON doc
 and `request_id` (the response's `X-Request-ID`, `null` without one; quote it to support), so a
 script can tell a 404 from a 422; a network failure has neither. Without `--json` the request id
 is on the line before `Error:`. Progress messages (the login URL, the device code) go to stderr.
+On a terminal the text is coloured (links, the device code, granted and not granted access,
+`Error:`), URLs are clickable where the terminal supports it, and the login shows a spinner on
+stderr while it waits; stdout and stderr are decided apart. Output to a pipe or file, `--json`,
+`NO_COLOR` set to any non-empty value and `TERM=dumb` get plain text with no escape sequences,
+the same characters as on a terminal; `FORCE_COLOR` turns colour on without a terminal.
 
 ### Data commands
 

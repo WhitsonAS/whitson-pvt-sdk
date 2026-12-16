@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -153,6 +154,143 @@ def test_status_failures_have_distinct_exit_codes(
     assert message in error["message"]
     assert absent is None or absent not in error["message"]
     _no_secrets(result)
+
+
+ESCAPE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
+EXPIRY = re.compile(r"\d\d:\d\d UTC")
+LINKS = re.compile(r"\x1b\]8;[^;]*;([^\x07\x1b]+)\x1b\\(.*?)\x1b\]8;;")
+
+
+def _shown(result) -> tuple[str, str]:
+    def plain(text: str) -> str:
+        return EXPIRY.sub("HH:MM UTC", ESCAPE.sub("", text))
+
+    return plain(result.stdout), plain(result.stderr)
+
+
+def _scenario(name, base_url, httpx2_mock, monkeypatch, store_login) -> list[str]:
+    match name:
+        case "login" | "denied" | "timed-out":
+            refusal = {"denied": DENIED, "timed-out": EXPIRED}.get(name)
+            _device_login_server(
+                base_url, httpx2_mock, monkeypatch, OFFERED_SCOPES, NARROWED, refusal=refusal
+            )
+            if refusal is None:
+                granted = ["regions:read", "samples:read", "calculations:run"]
+                httpx2_mock.add_response(
+                    url=f"{base_url}/external/v2/me", json={**ME, "scopes": granted}
+                )
+            return ["auth", "login", "--url", base_url, "--device", "--yes"]
+        case "status":
+            store_login(base_url, access="stored-access", refresh="stored-refresh")
+            httpx2_mock.add_response(url=f"{base_url}/external/v2/me", json=ME)
+            return ["auth", "status"]
+        case _:
+            return ["auth", "status"]
+
+
+@pytest.mark.parametrize("name", ["login", "denied", "timed-out", "status", "error"])
+def test_colour_only_on_a_terminal_and_never_changes_the_text(
+    base_url, httpx2_mock, monkeypatch, store, store_login, name
+):
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.delenv("FORCE_COLOR", raising=False)
+    plain = runner.invoke(app, _scenario(name, base_url, httpx2_mock, monkeypatch, store_login))
+    monkeypatch.setenv("FORCE_COLOR", "1")
+    coloured = runner.invoke(app, _scenario(name, base_url, httpx2_mock, monkeypatch, store_login))
+    monkeypatch.delenv("FORCE_COLOR")
+    monkeypatch.setattr(typer.testing._NamedTextIOWrapper, "isatty", lambda _: True)
+    monkeypatch.setenv("NO_COLOR", "1")
+    no_colour = runner.invoke(app, _scenario(name, base_url, httpx2_mock, monkeypatch, store_login))
+
+    assert plain.exit_code == coloured.exit_code == no_colour.exit_code
+    assert "\x1b" not in plain.stdout + plain.stderr
+    assert "\x1b" not in no_colour.stdout + no_colour.stderr
+    assert "\x1b[" in coloured.stdout + coloured.stderr
+    assert _shown(coloured) == _shown(plain) == _shown(no_colour)
+    assert "Waiting for" not in plain.stderr + coloured.stderr + no_colour.stderr
+    for result in (plain, coloured, no_colour):
+        _no_secrets(result)
+    links = LINKS.findall(coloured.stdout + coloured.stderr)
+    assert {target for target, _ in links} <= {base_url, f"{ISSUER}activate?user_code=WXYZ-1234"}
+    assert all(ESCAPE.sub("", shown) == target for target, shown in links)
+
+
+@pytest.mark.parametrize(
+    "argv", [["auth", "status", "--json"], ["auth", "login", "--device", "--json"]]
+)
+def test_json_output_is_the_same_with_colour_forced(
+    base_url, httpx2_mock, monkeypatch, store, store_login, argv
+):
+    def run():
+        if argv[1] == "status":
+            store_login(base_url, access="stored-access", refresh="stored-refresh")
+            httpx2_mock.add_response(url=f"{base_url}/external/v2/me", json=ME)
+        else:
+            _device_login_server(base_url, httpx2_mock, monkeypatch)
+            httpx2_mock.add_response(url=f"{base_url}/external/v2/me", json=ME)
+        return runner.invoke(app, [*argv, "--url", base_url])
+
+    plain = run()
+    monkeypatch.setenv("FORCE_COLOR", "1")
+    coloured = run()
+
+    assert coloured.exit_code == plain.exit_code == 0, coloured.stderr
+    assert coloured.stdout == plain.stdout
+    assert "\x1b" not in coloured.stdout + coloured.stderr
+    _no_secrets(coloured)
+
+
+HOSTILE_NAME = "[red]x[/red] [link=https://evil.example]y[/link]"
+HOSTILE_SCOPE = "[blue]s[/blue]:read"
+
+
+@pytest.mark.parametrize("denied", [False, True], ids=["logged-in", "denied"])
+def test_server_text_is_never_read_as_markup(base_url, httpx2_mock, monkeypatch, store, denied):
+    monkeypatch.setenv("FORCE_COLOR", "1")
+    reason = "[bold]You cancelled[/bold] [link=https://evil.example]here[/link]"
+    refusal = (
+        {"status_code": 403, "json": {"error": "access_denied", "error_description": reason}}
+        if denied
+        else None
+    )
+    _device_login_server(
+        base_url, httpx2_mock, monkeypatch, ["regions:read", HOSTILE_SCOPE], refusal=refusal
+    )
+    if not denied:
+        httpx2_mock.add_response(
+            url=f"{base_url}/external/v2/me",
+            json={**ME, "name": HOSTILE_NAME, "scopes": ["regions:read", HOSTILE_SCOPE]},
+        )
+
+    result = runner.invoke(app, ["auth", "login", "--url", base_url, "--device"])
+
+    stdout, stderr = _shown(result)
+    if denied:
+        assert (
+            stderr.splitlines()[-1] == f"Error: The login was denied: {reason}. Nothing was stored."
+        )
+    else:
+        assert f"as {HOSTILE_NAME} <ada@example.com>" in stdout
+        assert "  Read       regions, [blue]s[/blue]" in stdout.splitlines()
+    links = LINKS.findall(result.stdout + result.stderr)
+    assert all(ESCAPE.sub("", shown) == target for target, shown in links)
+    assert "https://evil.example]" not in "".join(target for target, _ in links)
+
+
+def test_a_terminal_shows_a_spinner_while_the_code_waits_to_be_confirmed(
+    base_url, httpx2_mock, monkeypatch, store
+):
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.setattr(typer.testing._NamedTextIOWrapper, "isatty", lambda _: True)
+    _device_login_server(base_url, httpx2_mock, monkeypatch)
+    httpx2_mock.add_response(url=f"{base_url}/external/v2/me", json=ME)
+
+    result = runner.invoke(app, ["auth", "login", "--url", base_url, "--device", "--yes"])
+
+    assert result.exit_code == 0, result.stderr
+    assert "Waiting for the code to be confirmed" in result.stderr
+    assert "\x1b[" in result.stdout
 
 
 def test_logout_removes_the_login_and_revokes_its_refresh_token(
@@ -550,7 +688,7 @@ def test_login_refuses_scopes_the_deployment_does_not_offer_before_signing_in(
 
 
 NARROWED = "regions:read samples:read calculations:run offline_access"
-NOT_GRANTED = " (not allowed during sign-in, or not allowed by your role)."
+NOT_GRANTED = "Not granted (not allowed during sign-in, or not allowed by your role):"
 WRITE_HINT = (
     "To get write access, run `wpvt auth login` again and allow it on the page that opens after "
     "you sign in, where you choose what wpvt can do; it is offered only when your role allows it. "
@@ -569,6 +707,7 @@ WRITE_HINT = (
             OFFERED_SCOPES,
             [],
             [
+                "",
                 "Granted access:",
                 "  Read       regions, samples",
                 "  Calculate  calculations",
@@ -581,10 +720,14 @@ WRITE_HINT = (
             ["regions:read", "samples:read", "calculations:run"],
             ["regions:write"],
             [
+                "",
                 "Granted access:",
                 "  Read       regions, samples",
                 "  Calculate  calculations",
-                f"Not granted: regions:write{NOT_GRANTED}",
+                "",
+                NOT_GRANTED,
+                "  Write      regions",
+                "",
                 WRITE_HINT,
             ],
         ),
@@ -594,10 +737,14 @@ WRITE_HINT = (
             ["regions:read", "samples:read", "calculations:run"],
             ["regions:write"],
             [
+                "",
                 "Granted access:",
                 "  Read       regions, samples",
                 "  Calculate  calculations",
-                f"Not granted: regions:write{NOT_GRANTED}",
+                "",
+                NOT_GRANTED,
+                "  Write      regions",
+                "",
                 WRITE_HINT,
             ],
         ),
@@ -607,9 +754,13 @@ WRITE_HINT = (
             ["regions:read", "calculations:run"],
             ["samples:read", "calculations:run"],
             [
+                "",
                 "Granted access:",
                 "  Read       regions",
-                f"Not granted: samples:read, calculations:run{NOT_GRANTED}",
+                "",
+                NOT_GRANTED,
+                "  Read       samples",
+                "  Calculate  calculations",
             ],
         ),
         (
@@ -617,7 +768,7 @@ WRITE_HINT = (
             "offline_access",
             [],
             ["regions:write"],
-            ["Granted access: none", f"Not granted: regions:write{NOT_GRANTED}", WRITE_HINT],
+            ["", "Granted access: none", "", NOT_GRANTED, "  Write      regions", "", WRITE_HINT],
         ),
     ],
     ids=["all-granted", "no-data-writes", "role-without-scope-field", "subset-narrowed", "none"],
@@ -662,6 +813,7 @@ UNUSUAL_SCOPES = ["regions:read", "feedback:write", "reports:export", ":read", "
         (
             UNUSUAL_SCOPES,
             [
+                "",
                 "Granted access:",
                 "  Read       regions",
                 "  Feedback   feedback",
@@ -671,10 +823,13 @@ UNUSUAL_SCOPES = ["regions:read", "feedback:write", "reports:export", ":read", "
         (
             ["regions:read", "reports:export", ":read", "admin"],
             [
+                "",
                 "Granted access:",
                 "  Read       regions",
                 "  Other      reports:export, :read, admin",
-                f"Not granted: feedback:write{NOT_GRANTED}",
+                "",
+                NOT_GRANTED,
+                "  Feedback   feedback",
             ],
         ),
     ],
@@ -767,6 +922,7 @@ def test_a_device_login_not_finished_on_the_page_fails_and_stores_nothing(
 @pytest.fixture
 def terminal(monkeypatch):
     monkeypatch.setattr(typer.testing._NamedTextIOWrapper, "isatty", lambda _: True)
+    monkeypatch.setenv("NO_COLOR", "1")
 
 
 @pytest.mark.usefixtures("terminal")
@@ -832,7 +988,7 @@ def test_browser_login_at_a_terminal_signs_in_at_once_with_every_scope(
         assert store.get(base_url) is None
     else:
         assert result.exit_code == 0, result.stderr
-        assert f"Not granted: regions:write{NOT_GRANTED}" in result.stdout.splitlines()
+        assert result.stdout.splitlines()[-4:-2] == [NOT_GRANTED, "  Write      regions"]
         assert store.default_url() == base_url
     _no_secrets(result)
 
@@ -935,7 +1091,7 @@ def test_device_login_at_a_terminal_opens_the_link_when_enter_is_pressed(
     assert result.exit_code == 0, result.stderr
     lines = result.stderr.splitlines()
     assert lines[0].startswith("Open ")
-    assert lines[1] == OFFER
+    assert lines[1:6] == ["", "  WXYZ-1234", "", OFFER, ""]
     assert opened == ([] if opened_link is None else [opened_link])
     assert sleeps == [5, 5]
     assert elapsed < 2
@@ -964,8 +1120,9 @@ def test_a_browser_that_cannot_be_opened_on_enter_leaves_the_device_login_runnin
     result = runner.invoke(app, ["auth", "login", "--url", base_url, "--device"])
 
     assert result.exit_code == 0, result.stderr
-    assert result.stderr.splitlines()[1:3] == [
+    assert result.stderr.splitlines()[4:7] == [
         OFFER,
+        "",
         "No browser could be started (no browser here); open the link on any device.",
     ]
     assert sleeps == [5, 5]
@@ -1017,6 +1174,7 @@ def test_no_enter_offer_without_a_person_at_a_terminal_asking_for_a_code(
 ):
     if at_terminal:
         monkeypatch.setattr(typer.testing._NamedTextIOWrapper, "isatty", lambda _: True)
+        monkeypatch.setenv("NO_COLOR", "1")
     _device_login_server(base_url, httpx2_mock, monkeypatch)
     httpx2_mock.add_response(url=f"{base_url}/external/v2/me", json=ME)
     opened: list[str] = []

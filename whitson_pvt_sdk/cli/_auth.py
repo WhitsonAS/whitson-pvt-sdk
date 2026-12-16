@@ -6,6 +6,7 @@ from typing import Annotated, Literal, get_args
 
 import typer
 from pydantic import BaseModel, ConfigDict, computed_field
+from rich.text import Text
 
 from whitson_pvt_sdk._store import KEYRING_SERVICE, keyring_names
 from whitson_pvt_sdk.auth import (
@@ -19,7 +20,18 @@ from whitson_pvt_sdk.auth import (
     resolve_credential,
 )
 from whitson_pvt_sdk.cli._enter import BrowserOffer, NoOffer, OpenOnEnter, offering
-from whitson_pvt_sdk.cli._output import JsonOption, emit, note, reporting
+from whitson_pvt_sdk.cli._output import (
+    JsonOption,
+    Role,
+    emit,
+    line,
+    linked,
+    marked,
+    note,
+    reporting,
+    styled,
+    waiting,
+)
 from whitson_pvt_sdk.credentials import Credential
 from whitson_pvt_sdk.errors import AuthError, ConfigurationError, LoginError
 from whitson_pvt_sdk.http import HTTPTransport
@@ -166,16 +178,17 @@ def login_command(
                     "--yes does not accept access to another service. Run the login again "
                     "without --yes, in a terminal, and answer the question yourself."
                 )
-            if yes:
-                return True
-            if not interactive:
+            if not (yes or interactive):
                 raise ConfigurationError(
                     "Confirming access to another service needs a terminal; run the login in one."
                     if foreign
                     else "Confirming a login needs a terminal. Check the hosts above and pass "
                     "--yes to continue."
                 )
-            return typer.confirm("Continue?", default=False, err=True)
+            accepted = yes or typer.confirm("Continue?", default=False, err=True)
+            if not json_output:
+                note("")
+            return accepted
 
         offer: BrowserOffer = NoOffer()
         if device:
@@ -191,15 +204,20 @@ def login_command(
             )
             method = DeviceLogin()
 
-        with offering(offer) as offer_link:
+        with offering(offer) as offer_link, waiting(json_output=json_output) as wait:
 
             def show(notice: Notice) -> None:
                 match notice:
                     case DeviceCode():
-                        note(notice.model_dump_json() if json_output else notice.message)
+                        if json_output:
+                            note(notice.model_dump_json())
+                        else:
+                            _show_code(notice)
                         offer_link(notice)
+                        wait("Waiting for the code to be confirmed")
                     case str():
-                        note(notice)
+                        note(linked(notice))
+                        wait("Waiting for you to sign in in the browser")
 
             outcome = login(
                 target,
@@ -234,8 +252,16 @@ def login_command(
             )
         emit(
             report,
-            f"Logged in to {report.url} as {_who(report.identity)}. This login is now the default."
-            + _granted(report),
+            Text("\n").join(
+                [
+                    line(
+                        "Logged in to ",
+                        styled(report.url, "link"),
+                        f" as {_who(report.identity)}. This login is now the default.",
+                    ),
+                    *_granted(report),
+                ]
+            ),
             json_output=json_output,
         )
 
@@ -250,11 +276,11 @@ def status_command(url: UrlOption = None, json_output: JsonOption = False) -> No
         identity = _identity(resolved.credential, target, resolved)
         emit(
             StatusReport(url=target, credential=credential, identity=identity),
-            "\n".join(
+            Text("\n").join(
                 [
-                    f"Deployment: {target}",
-                    f"Credential: {_describe(credential)}",
-                    f"Identity:   {_who(identity)}",
+                    line(styled("Deployment:", "label"), " ", styled(target, "link")),
+                    line(styled("Credential:", "label"), f" {_describe(credential)}"),
+                    line(styled("Identity:", "label"), f"   {_who(identity)}"),
                     *_access(identity),
                 ]
             ),
@@ -278,12 +304,16 @@ def logout_command(
             result = logout(resolve_base_url(url).url)
             removed = [] if result is None else [result]
         lines = [
-            f"Logged out of {item.url}; {_revocation(item)}.{_keyring_cleanup(item)}"
+            line(
+                "Logged out of ",
+                styled(item.url, "link"),
+                f"; {_revocation(item)}.{_keyring_cleanup(item)}",
+            )
             for item in removed
         ]
         emit(
             LogoutReport(removed=removed),
-            "\n".join(lines) or "No stored login to remove.",
+            Text("\n").join(lines) if lines else "No stored login to remove.",
             json_output=json_output,
         )
 
@@ -348,22 +378,53 @@ def _login_report(new: NewLogin, *, email: str | None) -> LoginReport:
     )
 
 
-def _granted(report: LoginReport) -> str:
-    grouped = _grouped(report.granted)
-    lines = ["Granted access:", *grouped] if grouped else ["Granted access: none"]
+def _granted(report: LoginReport) -> list[Text]:
+    granted = _grouped(report.granted, "success")
+    lines = [
+        Text(""),
+        *(
+            [styled("Granted access:", "label"), *granted]
+            if granted
+            else [line(styled("Granted access:", "label"), " none")]
+        ),
+    ]
     if report.not_granted:
-        lines.append(
-            f"Not granted: {', '.join(report.not_granted)} (not allowed during sign-in, or not "
-            "allowed by your role)."
-        )
+        lines += [
+            Text(""),
+            styled(
+                "Not granted (not allowed during sign-in, or not allowed by your role):", "warning"
+            ),
+            *_grouped(report.not_granted, "warning"),
+        ]
     if any(_kind(scope)[0] == "Write" for scope in report.not_granted):
-        lines.append(
-            "To get write access, run `wpvt auth login` again and allow it on the page that "
-            "opens after you sign in, where you choose what wpvt can do; it is offered only when "
-            "your role allows it. If no such page opened, this deployment does not offer write "
-            "access to wpvt; ask its administrator."
+        lines += [
+            Text(""),
+            styled(
+                "To get write access, run `wpvt auth login` again and allow it on the page that "
+                "opens after you sign in, where you choose what wpvt can do; it is offered only "
+                "when your role allows it. If no such page opened, this deployment does not offer "
+                "write access to wpvt; ask its administrator.",
+                "muted",
+            ),
+        ]
+    return lines
+
+
+def _show_code(code: DeviceCode) -> None:
+    link = code.verification_uri_complete or code.verification_uri
+    note(
+        marked(
+            code.message,
+            {
+                link: "link",
+                code.user_code: "emphasis",
+                code.message.partition(" to log in. ")[2]: "muted",
+            },
         )
-    return "".join(f"\n{line}" for line in lines)
+    )
+    note("")
+    note(line("  ", styled(code.user_code, "emphasis")))
+    note("")
 
 
 _Group = Literal["Read", "Calculate", "Feedback", "Write", "Other"]
@@ -386,13 +447,15 @@ def _kind(scope: str) -> tuple[_Group, str]:
             return "Other", scope
 
 
-def _grouped(scopes: list[str]) -> list[str]:
+def _grouped(scopes: list[str], role: Role) -> list[Text]:
     groups: dict[_Group, list[str]] = {}
     for scope in scopes:
         group, name = _kind(scope)
         groups.setdefault(group, []).append(name)
     return [
-        f"  {group:<10} {', '.join(groups[group])}" for group in get_args(_Group) if group in groups
+        line("  ", styled(f"{group:<10}", "label"), " ", styled(", ".join(groups[group]), role))
+        for group in get_args(_Group)
+        if group in groups
     ]
 
 
@@ -436,13 +499,17 @@ def _person(identity: ApiTokenIdentity | UserTokenIdentity) -> str:
     return f"{identity.name or f'user {identity.user_id}'}{email} (role: {identity.role})"
 
 
-def _access(identity: Identity) -> list[str]:
+def _access(identity: Identity) -> list[Text]:
     match identity:
         case ApiTokenIdentity() | UserTokenIdentity():
-            grouped = _grouped(identity.scopes)
-            return ["Access:", *grouped] if grouped else ["Access:     none"]
+            grouped = _grouped(identity.scopes, "success")
+            return (
+                [styled("Access:", "label"), *grouped]
+                if grouped
+                else [line(styled("Access:", "label"), "     none")]
+            )
         case LegacyClientIdentity():
-            return ["Access:     all (legacy client)"]
+            return [line(styled("Access:", "label"), "     all (legacy client)")]
 
 
 def _describe(credential: CredentialReport) -> str:

@@ -7,7 +7,7 @@ from contextlib import contextmanager
 
 from pydantic import BaseModel, ConfigDict
 
-from whitson_pvt_sdk.cli._output import note
+from whitson_pvt_sdk.cli._output import note, styled
 from whitson_pvt_sdk.login import BrowserOpened, DeviceCode, NoBrowser
 
 if sys.platform == "win32":
@@ -39,7 +39,13 @@ def offering(offer: BrowserOffer) -> Iterator[Callable[[DeviceCode], None]]:
             case NoOffer():
                 return
             case OpenOnEnter(open_browser=open_browser):
-                note("Press Enter to open the link in your browser, or open it on any device.")
+                note(
+                    styled(
+                        "Press Enter to open the link in your browser, or open it on any device.",
+                        "muted",
+                    )
+                )
+                note("")
                 link = code.verification_uri_complete or code.verification_uri
                 watcher = threading.Thread(
                     target=_open_on_enter, args=(link, open_browser, stop), daemon=True
@@ -64,7 +70,7 @@ def _open_on_enter(
         case BrowserOpened():
             pass
         case NoBrowser(reason=reason):
-            note(f"{reason}; open the link on any device.")
+            note(styled(f"{reason}; open the link on any device.", "warning"))
 
 
 def _enter_pressed(stop: threading.Event) -> bool:

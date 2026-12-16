@@ -1,12 +1,17 @@
 import logging
+import os
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import Annotated, Literal
 
 import typer
 from pydantic import BaseModel
 from pydantic import ValidationError as PydanticValidationError
+from rich.console import Console
+from rich.status import Status
+from rich.style import Style
+from rich.text import Text
 
 from whitson_pvt_sdk.cli import ExitCode
 from whitson_pvt_sdk.errors import (
@@ -39,18 +44,108 @@ class ResponseErrorReport(ErrorReport):
 
 
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+_URL = re.compile(r"https?://[^\s`'\"<>\[\]]*[^\s`'\"<>\[\].,;:)]")
+
+Role = Literal["success", "warning", "error", "label", "emphasis", "muted", "link"]
+
+_ROLES: dict[Role, Style] = {
+    "success": Style(color="green"),
+    "warning": Style(color="yellow"),
+    "error": Style(color="red", bold=True),
+    "label": Style(bold=True),
+    "emphasis": Style(color="cyan", bold=True),
+    "muted": Style(dim=True),
+    "link": Style(color="blue", underline=True),
+}
 
 
 def _printable(text: str) -> str:
     return _CONTROL.sub(lambda match: f"\\x{ord(match.group()):02x}", text)
 
 
-def note(message: str) -> None:
-    typer.echo(_printable(message), err=True)
+def styled(text: str, role: Role) -> Text:
+    shown = _printable(text)
+    style = _ROLES[role] + Style(link=shown) if role == "link" else _ROLES[role]
+    return Text(shown, style=style)
 
 
-def emit(report: BaseModel, text: str, *, json_output: bool) -> None:
-    typer.echo(report.model_dump_json(indent=2) if json_output else _printable(text))
+def line(*parts: str | Text) -> Text:
+    return Text.assemble(
+        *(Text(_printable(part)) if isinstance(part, str) else part for part in parts)
+    )
+
+
+def marked(text: str, marks: dict[str, Role]) -> Text:
+    marked_text = Text(_printable(text))
+    taken: list[range] = []
+    for part, role in marks.items():
+        shown = _printable(part)
+        if not shown:
+            continue
+        for found in re.finditer(re.escape(shown), marked_text.plain):
+            span = range(found.start(), found.end())
+            if not any(span.start < other.stop and other.start < span.stop for other in taken):
+                taken.append(span)
+                marked_text.stylize(styled(part, role).style, span.start, span.stop)
+    return marked_text
+
+
+def linked(text: str) -> Text:
+    return marked(text, dict.fromkeys(_URL.findall(text), "link"))
+
+
+def note(message: str | Text) -> None:
+    _write(message, err=True)
+
+
+def emit(report: BaseModel, text: str | Text, *, json_output: bool) -> None:
+    if json_output:
+        typer.echo(report.model_dump_json(indent=2))
+    else:
+        _write(text, err=False)
+
+
+def _console(*, err: bool) -> Console:
+    return Console(
+        stderr=err,
+        color_system=None if os.environ.get("NO_COLOR") else "auto",
+        highlight=False,
+        markup=False,
+        emoji=False,
+        soft_wrap=True,
+    )
+
+
+def _write(message: str | Text, *, err: bool) -> None:
+    text = line(message)
+    console = _console(err=err)
+    if console.color_system is None:
+        typer.echo(text.plain, err=err)
+    else:
+        console.print(text)
+
+
+@contextmanager
+def waiting(*, json_output: bool) -> Iterator[Callable[[str], None]]:
+    console = _console(err=True)
+    spins = not json_output and console.color_system is not None and console.file.isatty()
+    status: Status | None = None
+
+    def show(activity: str) -> None:
+        nonlocal status
+        if not spins:
+            return
+        if status is None:
+            status = console.status(activity, spinner="line")
+            status.start()
+        else:
+            status.update(activity)
+
+    try:
+        yield show
+    finally:
+        if status is not None:
+            status.stop()
 
 
 def emit_data(data: BaseModel) -> None:
@@ -75,10 +170,10 @@ def reporting(*, json_output: bool) -> Iterator[None]:
         yield
     except (SDKError, PydanticValidationError) as exc:
         report = _report(exc)
-        typer.echo(
-            report.model_dump_json() if json_output else _printable(f"Error: {report.message}"),
-            err=True,
-        )
+        if json_output:
+            typer.echo(report.model_dump_json(), err=True)
+        else:
+            note(line(styled("Error:", "error"), " ", linked(report.message)))
         raise typer.Exit(_exit_code(report.error)) from None
     finally:
         _SDK_LOGGER.removeHandler(log_handler)
