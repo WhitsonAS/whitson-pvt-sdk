@@ -2,29 +2,31 @@
 BASE_URL := "http://localhost:4000/external"
 
 generate version:
-    uv run python scripts/generate_sdk.py {{version}} --base-url {{BASE_URL}}
+    uv run python scripts/generate_sdk.py {{quote(version)}} --base-url {{quote(BASE_URL)}}
 
 generate-models version:
-    uv run python scripts/generate_sdk.py {{version}} --base-url {{BASE_URL}} --models-only
+    uv run python scripts/generate_sdk.py {{quote(version)}} --base-url {{quote(BASE_URL)}} --models-only
 
 generate-endpoints version:
-    uv run python scripts/generate_sdk.py {{version}} --base-url {{BASE_URL}} --endpoints-only
+    uv run python scripts/generate_sdk.py {{quote(version)}} --base-url {{quote(BASE_URL)}} --endpoints-only
 
 generate-check version:
-    uv run python scripts/generate_sdk.py {{version}} --base-url {{BASE_URL}} --check
+    uv run python scripts/generate_sdk.py {{quote(version)}} --base-url {{quote(BASE_URL)}} --check
 
 generate-all:
-    uv run python scripts/generate_sdk.py all --base-url {{BASE_URL}}
+    uv run python scripts/generate_sdk.py all --base-url {{quote(BASE_URL)}}
 
 # ── lint & typecheck ──────────────────────────────────────────────
 install-hooks:
     uv run prek install --hook-type commit-msg
 
+[positional-arguments]
 lint +files='whitson_pvt_sdk/':
-    uv run ruff check {{files}}
+    uv run ruff check "$@"
 
+[positional-arguments]
 lint-fix +files='whitson_pvt_sdk/':
-    uv run ruff check {{files}} --fix
+    uv run ruff check "$@" --fix
 
 format:
     uv run ruff format whitson_pvt_sdk/
@@ -32,8 +34,9 @@ format:
 fmt format:
 
 
-ty +files='':
-    uv run ty check --extra-search-path scripts --force-exclude {{files}}
+[positional-arguments]
+ty *files:
+    uv run ty check --extra-search-path scripts --force-exclude "$@"
 
 check: lint format ty
     @echo "All checks passed"
@@ -57,21 +60,21 @@ publish-check: build
     uvx twine check dist/*
 
 bump-version version:
-    uv version {{version}}
-    uv run python scripts/check_version.py {{version}}
+    uv version {{quote(version)}}
+    uv run python scripts/check_version.py {{quote(version)}}
 
 prepare-release version='': test lint ty publish-check
 
 release-notes version='':
-    uv run python scripts/release_notes.py {{version}}
+    uv run python scripts/release_notes.py {{quote(version)}}
 
 github-release version target='HEAD':
-    uv run python scripts/release_notes.py {{version}} > /tmp/whitson-pvt-sdk-release-notes.md
-    gh release create v{{version}} --target "{{target}}" --title "v{{version}}" --notes-file /tmp/whitson-pvt-sdk-release-notes.md
+    uv run python scripts/release_notes.py {{quote(version)}} > /tmp/whitson-pvt-sdk-release-notes.md
+    gh release create v{{quote(version)}} --target {{quote(target)}} --title v{{quote(version)}} --notes-file /tmp/whitson-pvt-sdk-release-notes.md
 
 # Dispatch the GitHub release workflow; CI bumps, validates, tags, releases, and publishes.
 release version ref=`git branch --show-current`:
-    gh workflow run publish.yml --ref {{ref}} -f version={{version}}
+    gh workflow run publish.yml --ref {{quote(ref)}} -f version={{quote(version)}}
 
 # ── run all ───────────────────────────────────────────────────────
 all: generate-all lint-fix format ty build
