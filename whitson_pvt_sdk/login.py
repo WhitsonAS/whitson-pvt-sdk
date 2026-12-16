@@ -17,7 +17,7 @@ from urllib.parse import parse_qs, urlsplit
 import httpx2
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, SecretStr, computed_field
 
-from whitson_pvt_sdk._login_page import Outcome, login_page
+from whitson_pvt_sdk._login_page import Outcome, Page, Redirect, login_answer
 from whitson_pvt_sdk._oauth import (
     AuthConfig,
     DeviceAuthorization,
@@ -458,6 +458,7 @@ class _CallbackServer(HTTPServer):
         self.start_url = f"{origin}/start?n={nonce}"
         self.expected_state = authorize.state
         self.authorize_url = authorize.url(self.redirect_uri)
+        self.result_url = authorize.config.login_result_url
         self.phase: _Listening | _Finished = _AwaitingStart()
 
     def server_bind(self) -> None:
@@ -504,15 +505,15 @@ class _CallbackHandler(BaseHTTPRequestHandler):
                 self._redirect(self.server.authorize_url)
             case ("/start", _Started()) if self._nonce_matches(query):
                 self.server.phase = _StartedTwice()
-                self._page("link_used")
+                self._answer("link_used")
             case ("/callback", _Started()):
                 self._callback(query)
             case _:
-                self._page("not_found")
+                self._answer("not_found")
 
     def send_error(self, code: int, message: str | None = None, explain: str | None = None) -> None:
         self.close_connection = True
-        self._page("not_found")
+        self._answer("not_found")
 
     def log_message(self, format: str, *args: object) -> None:
         return
@@ -523,29 +524,32 @@ class _CallbackHandler(BaseHTTPRequestHandler):
     def _callback(self, query: dict[str, list[str]]) -> None:
         match _parse_callback(query, self.server.expected_state):
             case _StateMismatch():
-                self._page("other_login")
+                self._answer("other_login")
             case SecretStr() as code:
                 self.server.phase = _CodeReceived(code=code)
-                self._page("logged_in")
+                self._answer("logged_in")
             case OAuthError(error="access_denied", error_description=reason):
                 self.server.phase = LoginDenied(reason=reason)
-                self._page("login_cancelled")
+                self._answer("login_cancelled")
             case OAuthError() as error:
                 self.server.phase = _AuthorizationRefused(error=error)
-                self._page("login_failed")
+                self._answer("login_failed")
 
     def _redirect(self, location: str) -> None:
         self._start(302, length=0)
         self.send_header("Location", location)
         self.end_headers()
 
-    def _page(self, outcome: Outcome) -> None:
-        page = login_page(outcome)
-        self._start(page.status, length=len(page.body))
-        self.send_header("Content-Type", "text/html; charset=utf-8")
-        self.send_header("Content-Security-Policy", page.content_security_policy)
-        self.end_headers()
-        self.wfile.write(page.body)
+    def _answer(self, outcome: Outcome) -> None:
+        match login_answer(outcome, self.server.result_url):
+            case Redirect(location=location):
+                self._redirect(location)
+            case Page() as page:
+                self._start(page.status, length=len(page.body))
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Security-Policy", page.content_security_policy)
+                self.end_headers()
+                self.wfile.write(page.body)
 
     def _start(self, status: int, *, length: int) -> None:
         self.send_response(status)

@@ -1,4 +1,5 @@
 from typing import Literal
+from urllib.parse import urlencode, urlsplit, urlunsplit
 
 from pydantic import BaseModel, ConfigDict
 
@@ -15,6 +16,12 @@ class Page(BaseModel):
     status: int
     body: bytes
     content_security_policy: str = _CONTENT_SECURITY_POLICY
+
+
+class Redirect(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    location: str
 
 
 class _Text(BaseModel):
@@ -61,41 +68,45 @@ _TEXTS: dict[Outcome, _Text] = {
 }
 
 _STYLE = """
-:root{--bg:#f3f5f8;--card:#fff;--brand:#0b2f5b;--text:#47515e;--line:#dfe4ea;--ok:#1d7a4a;
---bad:#b3261e}
-@media (prefers-color-scheme:dark){:root{--bg:#0e1621;--card:#16212f;--brand:#9cc1ec;
---text:#b7c2cf;--line:#26354a;--ok:#5cc28f;--bad:#f2867e}}
 *{box-sizing:border-box}
-body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;
-padding:16px;background:var(--bg);color:var(--text);
-font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
-main{width:100%;max-width:400px;padding:32px 24px;background:var(--card);
-border:1px solid var(--line);border-radius:12px;text-align:center}
-p{margin:0}
-.brand{margin-bottom:28px;font-size:18px;font-weight:700;letter-spacing:.02em;color:var(--brand)}
-.mark{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;
-margin-bottom:16px;border:2px solid currentColor;border-radius:50%;font-size:22px;font-weight:700}
-.ok{color:var(--ok)}
-.bad{color:var(--bad)}
-h1{margin:0 0 8px;font-size:22px;line-height:1.3;color:var(--brand)}
+body{margin:0;background:#fff;color:rgba(0,0,0,.87);
+font-family:Roboto,"Segoe UI","Helvetica Neue",Arial,sans-serif;font-size:1rem;line-height:1.5}
+main{max-width:624px;margin:0 auto;padding:48px 12px}
+section{padding:24px;background:#fff;border:1px solid rgba(0,0,0,.12);border-radius:4px}
+.logo{display:inline-block;margin-bottom:16px;font-size:1.5rem}
+.logo span{color:#003366}
+.logo sup{font-size:60%;color:#0070c0}
+h1{margin:0 0 16px;font-size:1.5rem;font-weight:400;line-height:1.333;letter-spacing:normal}
+p{margin:0 0 8px;color:rgba(0,0,0,.6);letter-spacing:.03125em}
 """
 
 
-def login_page(outcome: Outcome) -> Page:
+def login_answer(outcome: Outcome, result_url: str | None) -> Page | Redirect:
+    match outcome:
+        case "logged_in":
+            result = "logged_in"
+        case "login_cancelled":
+            result = "cancelled"
+        case "login_failed":
+            result = "failed"
+        case "link_used" | "other_login" | "not_found":
+            return _page(outcome)
+    if result_url is None:
+        return _page(outcome)
+    query = urlencode({"result": result})
+    return Redirect(location=urlunsplit(urlsplit(result_url)._replace(query=query, fragment="")))
+
+
+def _page(outcome: Outcome) -> Page:
     text = _TEXTS[outcome]
-    mark = (
-        '<div class="mark ok" aria-hidden="true">&#10003;</div>'
-        if text.status == 200
-        else '<div class="mark bad" aria-hidden="true">!</div>'
-    )
     return Page(
         status=text.status,
         body=(
             '<!doctype html><html lang="en"><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
-            '<meta name="color-scheme" content="light dark">'
+            '<meta name="color-scheme" content="light">'
             f"<title>{text.heading} - whitsonPVT</title><style>{_STYLE}</style>"
-            f'<main><p class="brand">whitsonPVT</p>{mark}<h1>{text.heading}</h1>'
-            f"<p>{text.line}</p></main></html>"
+            '<main><section><b class="logo"><span>whitson</span><sup>PVT</sup></b>'
+            f"<h1>{text.heading}</h1><p>{text.line}</p></section></main></html>"
         ).encode(),
     )

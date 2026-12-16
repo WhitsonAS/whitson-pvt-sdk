@@ -2,11 +2,17 @@ from datetime import UTC, datetime, timedelta
 from typing import TypeVar
 
 import httpx2
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationInfo, field_validator
 from pydantic import ValidationError as PydanticValidationError
 
-from whitson_pvt_sdk._trust import InsecureUrlError, SecureUrl
-from whitson_pvt_sdk.credentials import StoredLogin, host_name, same_issuer, same_origin
+from whitson_pvt_sdk._trust import InsecureUrlError, SecureUrl, is_secure_url
+from whitson_pvt_sdk.credentials import (
+    StoredLogin,
+    host_name,
+    normalise_url,
+    same_issuer,
+    same_origin,
+)
 from whitson_pvt_sdk.errors import APIError, ConfigurationError, LoginError, NoResponseError
 
 HTTP_TIMEOUT_SECONDS = 30.0
@@ -15,7 +21,9 @@ _Model = TypeVar("_Model", bound=BaseModel)
 
 
 # Not the generated AuthConfig: the issuer must pass SecureUrl before login trusts the
-# deployment, and scopes stay str so a scope added on the server does not break login.
+# deployment, scopes stay str so a scope added on the server does not break login, and
+# login_result_url is kept only on the origin of the deployment that fetch_auth_config passes
+# as validation context, so a deployment cannot send the browser to another site.
 class AuthConfig(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -24,6 +32,24 @@ class AuthConfig(BaseModel):
     audience: str
     scopes: tuple[str, ...]
     connection: str | None = None
+    login_result_url: str | None = None
+
+    @field_validator("login_result_url", mode="plain")
+    @classmethod
+    def _on_the_deployment(cls, value: object, info: ValidationInfo) -> str | None:
+        match value, info.context:
+            case str() as url, {"deployment": str(deployment)}:
+                try:
+                    hosted = (
+                        normalise_url(url) == url
+                        and is_secure_url(url)
+                        and same_origin(url, deployment)
+                    )
+                except ValueError:
+                    hosted = False
+                return url if hosted else None
+            case _:
+                return None
 
 
 class ProviderMetadata(BaseModel):
@@ -94,7 +120,7 @@ def fetch_auth_config(http: httpx2.Client, base_url: str) -> AuthConfig:
     response = _send(http, "GET", url)
     if response.status_code == 404:
         raise ConfigurationError(f"Command-line login is not enabled on {base_url}.")
-    return _parse_response(AuthConfig, response, url)
+    return _parse_response(AuthConfig, response, url, context={"deployment": base_url})
 
 
 def discover(http: httpx2.Client, issuer: str) -> ProviderMetadata:
@@ -152,11 +178,17 @@ def _send(
         raise NoResponseError(f"Could not reach {host_name(url)}: {exc}") from exc
 
 
-def _parse_response(model: type[_Model], response: httpx2.Response, url: str) -> _Model:
+def _parse_response(
+    model: type[_Model],
+    response: httpx2.Response,
+    url: str,
+    *,
+    context: dict[str, str] | None = None,
+) -> _Model:
     if not response.is_success:
         raise APIError(f"{url} answered HTTP {response.status_code}", response.status_code)
     try:
-        return model.model_validate_json(response.content)
+        return model.model_validate_json(response.content, context=context)
     except PydanticValidationError as exc:
         errors = exc.errors(include_url=False, include_input=False)
         problems = "; ".join(

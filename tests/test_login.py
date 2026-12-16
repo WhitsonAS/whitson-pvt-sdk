@@ -54,13 +54,25 @@ TOKENS = {
 STARTED = (302, None)
 LOGGED_IN = (200, "Logged in")
 NOT_FOUND = (404, "Not found")
+RESULT_PAGE = "https://dev.pvt.whitson.com/oauth/complete"
+LOCAL_PAGES: dict[str, object] = {}
+HOSTED_PAGE: dict[str, object] = {"login_result_url": RESULT_PAGE}
+EXTERNAL_REFERENCE = re.compile(r"https?://|<script|@import|url\((?!data:)", re.IGNORECASE)
 
 
 @pytest.fixture
-def authorization_server(base_url, httpx2_mock):
+def advertised() -> dict[str, object]:
+    return LOCAL_PAGES
+
+
+@pytest.fixture
+def authorization_server(base_url, httpx2_mock, advertised):
     httpx2_mock.add_response(
         url=f"{base_url}/external/v2/auth/config",
-        json=auth_config(scopes=("read:data", "write:data"), connection="acme-sso"),
+        json={
+            **auth_config(scopes=("read:data", "write:data"), connection="acme-sso"),
+            **advertised,
+        },
     )
     httpx2_mock.add_response(url=DISCOVERY, json=PROVIDER)
 
@@ -146,7 +158,7 @@ def test_browser_login_completes_through_the_loopback_callback(base_url, httpx2_
             "no-store",
         )
         assert page.headers["Content-Type"] == "text/html; charset=utf-8"
-        assert not re.search(r"https?://", page.body)
+        assert not EXTERNAL_REFERENCE.search(page.body)
     assert not any(verifier in message or "the-code" in message for message in messages)
     stored = active_login(store, base_url)
     assert isinstance(new, NewLogin)
@@ -156,9 +168,14 @@ def test_browser_login_completes_through_the_loopback_callback(base_url, httpx2_
     assert store.default_url() == base_url
 
 
+@pytest.mark.parametrize(
+    "advertised", [LOCAL_PAGES, HOSTED_PAGE], ids=["local-pages", "result-page"]
+)
 @pytest.mark.parametrize("then_valid", [True, False], ids=["then-valid", "only-forged"])
 @pytest.mark.usefixtures("authorization_server")
-def test_browser_callback_with_another_state_is_rejected(base_url, httpx2_mock, store, then_valid):
+def test_browser_callback_with_another_state_is_rejected(
+    base_url, httpx2_mock, store, then_valid, advertised
+):
     if then_valid:
         httpx2_mock.add_response(method="POST", url=TOKEN_ENDPOINT, json=TOKENS)
     responses, visits = [], []
@@ -194,9 +211,11 @@ def test_browser_callback_with_another_state_is_rejected(base_url, httpx2_mock, 
     visits.pop().join()
 
     other_login = (400, "Unexpected login")
+    finished = STARTED if advertised else LOGGED_IN
     assert [response.outcome for response in responses] == [STARTED] + [other_login] * 4 + (
-        [LOGGED_IN] if then_valid else []
+        [finished] if then_valid else []
     )
+    assert [response.location for response in responses[1:5]] == [None] * 4
     assert [form(request)["code"] for request in httpx2_mock.get_requests(url=TOKEN_ENDPOINT)] == (
         ["the-code"] if then_valid else []
     )
@@ -213,13 +232,16 @@ def _raw_request(url: str, request: bytes) -> str:
 
 
 @pytest.mark.parametrize(
+    "advertised", [LOCAL_PAGES, HOSTED_PAGE], ids=["local-pages", "result-page"]
+)
+@pytest.mark.parametrize(
     "request_line",
     [b"POST /callback HTTP/1.1", b"FOO<i>x</i> /callback HTTP/1.1"],
     ids=["post", "method-with-markup"],
 )
 @pytest.mark.usefixtures("authorization_server")
 def test_the_listener_answers_any_other_request_with_a_fixed_page(
-    base_url, httpx2_mock, store, request_line
+    base_url, httpx2_mock, store, request_line, advertised
 ):
     httpx2_mock.add_response(method="POST", url=TOKEN_ENDPOINT, json=TOKENS)
     method = request_line.split(b" ")[0].decode()
@@ -246,9 +268,13 @@ def test_the_listener_answers_any_other_request_with_a_fixed_page(
     assert "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'" in head
     assert "Cache-Control: no-store" in head
     assert "<h1>Not found</h1>" in body
+    assert "Location:" not in head
     assert method not in answer
     assert "<i>" not in answer
-    assert [response.outcome for response in responses] == [STARTED, LOGGED_IN]
+    assert [response.outcome for response in responses] == [
+        STARTED,
+        STARTED if advertised else LOGGED_IN,
+    ]
     assert isinstance(new, NewLogin)
     assert new.credential.token == active_login(store, base_url).access_token
 
@@ -301,6 +327,143 @@ def test_a_browser_login_refused_after_sign_in_stores_nothing(
     assert "<script" not in responses[1].body
     assert httpx2_mock.get_requests(url=TOKEN_ENDPOINT) == []
     assert active_login(store, base_url) == previous
+
+
+@pytest.mark.parametrize(
+    ("callback", "result"),
+    [
+        ({"code": "recognisable-code"}, "logged_in"),
+        ({"error": "access_denied", "error_description": HOSTILE}, "cancelled"),
+        ({"error": "server_error", "error_description": "recognisable-reason"}, "failed"),
+    ],
+    ids=["code", "cancelled", "other-error"],
+)
+@pytest.mark.parametrize("advertised", [HOSTED_PAGE], ids=["result-page"])
+@pytest.mark.usefixtures("authorization_server")
+def test_a_finished_login_sends_the_browser_to_the_deployments_result_page(
+    base_url, httpx2_mock, store, callback, result
+):
+    if result == "logged_in":
+        httpx2_mock.add_response(method="POST", url=TOKEN_ENDPOINT, json=TOKENS)
+    raw, sent, responses, visits = [], [], [], []
+
+    def sign_in(authorize: str) -> list[str]:
+        query = query_params(authorize)
+        params = {**callback, "state": query["state"], "next": "https://evil.example/x"}
+        target = f"/callback?{urlencode(params)}&extra=recognisable-extra"
+        sent.extend([*params.values(), urlencode(params), "recognisable-extra"])
+        raw.append(
+            _raw_request(
+                query["redirect_uri"],
+                f"GET {target} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".encode(),
+            )
+        )
+        return []
+
+    def open_browser(url: str) -> BrowserOpened:
+        visits.append(_browser_later(url, responses, sign_in))
+        return BrowserOpened()
+
+    try:
+        outcome: NewLogin | LoginDenied | LoginTimedOut | LoginError = login(
+            base_url, BrowserLogin(open_browser=open_browser, timeout=5), output=print, verify=_keep
+        )
+    except LoginError as refusal:
+        outcome = refusal
+    visits.pop().join()
+
+    [answer] = raw
+    head, _, body = answer.partition("\r\n\r\n")
+    lines = head.splitlines()
+    assert lines[0] == "HTTP/1.0 302 Found"
+    assert {line for line in lines if not line.startswith(("Server:", "Date:"))} == {
+        "HTTP/1.0 302 Found",
+        "Content-Length: 0",
+        "Cache-Control: no-store",
+        "Referrer-Policy: no-referrer",
+        f"Location: {RESULT_PAGE}?result={result}",
+    }
+    assert body == ""
+    assert not any(value in answer for value in sent)
+    match result:
+        case "logged_in":
+            assert isinstance(outcome, NewLogin)
+            assert outcome.credential.token == active_login(store, base_url).access_token
+            assert form(httpx2_mock.get_requests(url=TOKEN_ENDPOINT)[0])["code"] == (
+                "recognisable-code"
+            )
+        case "cancelled":
+            assert outcome == LoginDenied(reason=HOSTILE)
+            assert store.get(base_url) is None
+        case "failed":
+            assert isinstance(outcome, LoginError)
+            assert outcome.message == "The login was refused: server_error: recognisable-reason."
+            assert store.get(base_url) is None
+
+
+@pytest.mark.parametrize(
+    "advertised",
+    [
+        {"login_result_url": url}
+        for url in [
+            "https://other.pvt.whitson.com/oauth/complete",
+            "https://dev.pvt.whitson.com:8443/oauth/complete",
+            "http://dev.pvt.whitson.com/oauth/complete",
+            "https://user@dev.pvt.whitson.com/oauth/complete",
+            "https://dev.pvt.whitson.com/oauth/complete?next=https://evil.example",
+            "https://dev.pvt.whitson.com/oauth/complete?",
+            "https://dev.pvt.whitson.com/oauth/complete#https://evil.example",
+            " https://dev.pvt.whitson.com/oauth/complete",
+            "/oauth/complete",
+            "//evil.example/oauth/complete",
+            42,
+            ["https://dev.pvt.whitson.com/oauth/complete"],
+            "",
+            None,
+        ]
+    ],
+    ids=[
+        "other-host",
+        "other-port",
+        "http",
+        "userinfo",
+        "query",
+        "empty-query",
+        "fragment",
+        "whitespace",
+        "relative",
+        "scheme-relative",
+        "number",
+        "list",
+        "empty",
+        "null",
+    ],
+)
+@pytest.mark.usefixtures("authorization_server")
+def test_a_result_page_off_the_deployment_is_ignored_for_the_local_page(
+    base_url, httpx2_mock, store
+):
+    httpx2_mock.add_response(method="POST", url=TOKEN_ENDPOINT, json=TOKENS)
+    responses, visits = [], []
+
+    def sign_in(authorize: str) -> list[str]:
+        query = query_params(authorize)
+        return [f"{query['redirect_uri']}?code=the-code&state={query['state']}"]
+
+    def open_browser(url: str) -> BrowserOpened:
+        visits.append(_browser_later(url, responses, sign_in))
+        return BrowserOpened()
+
+    new = login(
+        base_url, BrowserLogin(open_browser=open_browser, timeout=5), output=print, verify=_keep
+    )
+    visits.pop().join()
+
+    assert [response.outcome for response in responses] == [STARTED, LOGGED_IN]
+    assert responses[1].location is None
+    assert not EXTERNAL_REFERENCE.search(responses[1].body)
+    assert isinstance(new, NewLogin)
+    assert new.credential.token == active_login(store, base_url).access_token
 
 
 @pytest.mark.parametrize(

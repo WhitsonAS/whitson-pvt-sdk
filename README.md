@@ -337,7 +337,12 @@ Logged out of https://example.pvt.whitson.com; the refresh token was revoked.
   command line that other users of the machine can read; if that link is opened a second time,
   the login stops, since another program may have used it first. Only a callback carrying this
   login's `state` ends the wait; any other request to the listener is answered 400 or 404 and
-  ignored. The listener's pages are fixed text with no external resources, served with
+  ignored. When the deployment's `/external/v2/auth/config` names a `login_result_url` on its
+  own scheme, host and port (with no user name, query or fragment), the callback that ends the
+  login redirects the browser there with only `?result=logged_in`, `cancelled` or `failed`, so
+  the result shows on the deployment's own page; nothing from the request goes into that
+  redirect. Otherwise, and for every other request, the listener answers with its own pages:
+  fixed text with no external resources, served with
   `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'`. The browser's own
   output is kept off the terminal.
   `--device` logs in with a code instead: open the link it prints on any device, confirm the
@@ -900,7 +905,7 @@ whitson_pvt_sdk/
 ├── credentials.py           # ApiToken and StoredLogin, the two credential kinds
 ├── auth.py                  # URL and credential resolution; the httpx2.Auth that sends them
 ├── login.py                 # login (browser with PKCE, or device) and logout
-├── _login_page.py           # the pages the browser login's listener answers with
+├── _login_page.py           # the pages or result redirect the browser login's listener answers with
 ├── _store.py                # the credential store: credentials.json, keyring, lock
 ├── _refresh.py              # renewal of a stored login under the store lock
 ├── _oauth.py                # OAuth/OIDC wire protocol: /auth/config, discovery, token requests
