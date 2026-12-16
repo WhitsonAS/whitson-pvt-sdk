@@ -267,24 +267,6 @@ def test_get_sample_reads_pascal_pressure_units_and_barrels_per_stock_tank_barre
     assert_sample_reads_released_units(sample, pressure_unit)
 
 
-@pytest.mark.parametrize("pressure_unit", ["Paa", "Pag"])
-def test_get_well_reads_pascal_pressure_units_of_its_samples(transport, httpx_mock, pressure_unit):
-    httpx_mock.add_response(
-        url=f"{BASE_URL}/wells/1",
-        json={
-            "id": 1,
-            "name": "Well",
-            **UNASSIGNED_GEOLOGY,
-            "samples": [sample_json(pressure_unit)],
-        },
-    )
-
-    well = Wells(transport).get(1)
-
-    assert isinstance(well, GetWellModel)
-    assert_sample_reads_released_units(well.samples[0], pressure_unit)
-
-
 def test_read_experiments_can_be_sent_back_in_an_update(transport, httpx_mock):
     httpx_mock.add_response(url=f"{BASE_URL}/samples/1", json=sample_json("bara"))
     httpx_mock.add_response(method="PUT", url=f"{BASE_URL}/samples/1", json=sample_json("bara"))

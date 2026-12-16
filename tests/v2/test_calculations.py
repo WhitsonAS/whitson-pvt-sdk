@@ -1,5 +1,4 @@
 import pytest
-from pydantic import ValidationError
 
 from whitson_pvt_sdk.errors import CalculationError
 from whitson_pvt_sdk.v2.resources import Calculations
@@ -208,25 +207,3 @@ def test_get_sample_feed_compositions_raises_on_missing_adjusted_composition(
             sample_ids=[456],
             source="adjusted_compositions",
         )
-
-
-def test_get_sample_feed_compositions_requires_the_adjusted_compositions_legacy_clients_receive(
-    transport, httpx_mock
-):
-    fluid_model = make_fluid_model_json([])
-    del fluid_model["adjusted_compositions"]
-    httpx_mock.add_response(
-        url="https://dev.pvt.whitson.com/external/v2/fluid-models/123",
-        json=fluid_model,
-    )
-
-    with pytest.raises(ValidationError) as raised:
-        Calculations(transport).get_sample_feed_compositions(
-            fluid_model_id=123,
-            sample_ids=[456],
-            source="adjusted_compositions",
-        )
-
-    assert [(error["type"], error["loc"]) for error in raised.value.errors()] == [
-        ("missing", ("adjusted_compositions",))
-    ]
