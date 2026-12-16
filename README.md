@@ -281,16 +281,19 @@ just release-notes 0.1.1
 ```
 
 `just release-notes` generates deterministic Markdown from Conventional Commits
-since the previous Git tag. Create the GitHub Release with:
+since the previous Git tag reachable from `HEAD`, so notes on `1.x` start at its
+last 1.x tag. Start a release with:
 
 ```bash
-just release 0.1.1
+just release 0.1.1        # on the current branch
+just release 1.4.1 1.x    # on a named branch
 ```
 
-The release recipe writes generated notes to a temporary file and passes them to
-`gh release create`. Publishing to PyPI starts when the GitHub Release is
-published. The GitHub CLI must be authenticated with release permissions; use
-`gh auth login` and `gh auth status` to set up and verify access.
+The recipe dispatches the publish workflow, which bumps the version, runs the
+release checks, pushes the version commit back to the branch it ran on, creates
+the GitHub Release, and publishes to PyPI. It releases only from `main` and `1.x`,
+and from `1.x` only `1.*` versions. The GitHub CLI must be authenticated with
+release permissions; use `gh auth login` and `gh auth status` to set up and verify access.
 
 ### Code generation
 

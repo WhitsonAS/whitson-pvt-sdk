@@ -70,8 +70,8 @@ github-release version target='HEAD':
     gh release create v{{version}} --target "{{target}}" --title "v{{version}}" --notes-file /tmp/whitson-pvt-sdk-release-notes.md
 
 # Dispatch the GitHub release workflow; CI bumps, validates, tags, releases, and publishes.
-release version:
-    gh workflow run publish.yml --ref main -f version={{version}}
+release version ref=`git branch --show-current`:
+    gh workflow run publish.yml --ref {{ref}} -f version={{version}}
 
 # ── run all ───────────────────────────────────────────────────────
 all: generate-all lint-fix format ty build
