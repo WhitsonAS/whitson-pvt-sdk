@@ -54,8 +54,10 @@ jobs:
             exit 1
           fi
           case "${GITHUB_REF}:${VERSION}" in
-            refs/heads/main:* | refs/heads/1.x:1.*) ;;
-            refs/heads/1.x:*) echo "1.x releases only 1.* versions" >&2; exit 1 ;;
+            refs/heads/1.x:1.*) ;;
+            refs/heads/1.x:*) echo "The 1.x branch releases only 1.* versions" >&2; exit 1 ;;
+            refs/heads/main:1.*) echo "1.x versions are released from the 1.x branch" >&2; exit 1 ;;
+            refs/heads/main:*) ;;
             *) echo "Release from main or 1.x" >&2; exit 1 ;;
           esac
           git fetch --tags --force
