@@ -346,7 +346,10 @@ Logged out of https://example.pvt.whitson.com; the refresh token was revoked.
   `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'`. The browser's own
   output is kept off the terminal.
   `--device` logs in with a code instead: open the link it prints on any device, confirm the
-  code and sign in there; the command waits until you do or the code expires. Without
+  code and sign in there; the command waits until you do or the code expires. At a terminal
+  where a browser can be opened (and without `--json` or `--yes`), it also offers "Press Enter
+  to open the link in your browser, or open it on any device."; Enter opens the link with the
+  code filled in, and the login still completes from any other device without it. Without
   `--device` the login uses a code by itself, saying why in one line, when no browser can be
   used: there is no display (`DISPLAY` and `WAYLAND_DISPLAY` unset on Linux, or an SSH session
   without one; setting `BROWSER` names a browser to use anyway), the browser cannot be started,

@@ -18,6 +18,7 @@ from whitson_pvt_sdk.auth import (
     resolve_base_url,
     resolve_credential,
 )
+from whitson_pvt_sdk.cli._enter import BrowserOffer, NoOffer, OpenOnEnter, offering
 from whitson_pvt_sdk.cli._output import JsonOption, emit, note, reporting
 from whitson_pvt_sdk.credentials import Credential
 from whitson_pvt_sdk.errors import AuthError, ConfigurationError, LoginError
@@ -105,8 +106,9 @@ def login_command(
         bool,
         typer.Option(
             "--device",
-            help="Log in with a code confirmed in a browser on any device. Used without this "
-            "option too when no browser can be opened here or no terminal is attached.",
+            help="Log in with a code confirmed in a browser on any device; at a terminal, "
+            "Enter opens the link in this machine's browser. Used without this option too when "
+            "no browser can be opened here or no terminal is attached.",
         ),
     ] = False,
     email: Annotated[
@@ -175,8 +177,11 @@ def login_command(
                 )
             return typer.confirm("Continue?", default=False, err=True)
 
+        offer: BrowserOffer = NoOffer()
         if device:
             method: LoginMethod = DeviceLogin()
+            if interactive and not (json_output or yes) and _no_display() is None:
+                offer = OpenOnEnter(open_browser=_open_browser)
         elif interactive:
             method = BrowserLogin(open_browser=_open_browser)
         else:
@@ -186,24 +191,28 @@ def login_command(
             )
             method = DeviceLogin()
 
-        def show(notice: Notice) -> None:
-            match notice:
-                case DeviceCode() if json_output:
-                    note(notice.model_dump_json())
-                case DeviceCode():
-                    note(notice.message)
-                case str():
-                    note(notice)
+        with offering(offer) as offer_link:
 
-        match login(
-            target,
-            method,
-            output=show,
-            verify=partial(_login_report, email=None if email is None else email.strip()),
-            scopes=scopes,
-            confirm=confirm,
-            trust_host=trust_host,
-        ):
+            def show(notice: Notice) -> None:
+                match notice:
+                    case DeviceCode() if json_output:
+                        note(notice.model_dump_json())
+                    case DeviceCode():
+                        note(notice.message)
+                        offer_link(notice)
+                    case str():
+                        note(notice)
+
+            outcome = login(
+                target,
+                method,
+                output=show,
+                verify=partial(_login_report, email=None if email is None else email.strip()),
+                scopes=scopes,
+                confirm=confirm,
+                trust_host=trust_host,
+            )
+        match outcome:
             case LoginReport() as report:
                 pass
             case LoginDenied(reason=str() as reason) if reason.strip(" ."):
@@ -281,13 +290,20 @@ def logout_command(
         )
 
 
-def _open_browser(url: str) -> BrowserOpened | NoBrowser:
+def _no_display() -> NoBrowser | None:
     environ = os.environ
     if not (environ.get("DISPLAY") or environ.get("WAYLAND_DISPLAY") or environ.get("BROWSER")):
         if environ.get("SSH_CONNECTION") or environ.get("SSH_TTY"):
             return NoBrowser(reason="This SSH session has no display")
         if sys.platform not in ("win32", "darwin"):
             return NoBrowser(reason="There is no display (DISPLAY and WAYLAND_DISPLAY are unset)")
+    return None
+
+
+def _open_browser(url: str) -> BrowserOpened | NoBrowser:
+    unavailable = _no_display()
+    if unavailable is not None:
+        return unavailable
     # A browser started on Linux inherits descriptors 1 and 2 and logs to the terminal through them.
     for stream in (sys.stdout, sys.stderr):
         if stream is not None:

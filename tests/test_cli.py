@@ -1,9 +1,12 @@
 import json
+import os
 import subprocess
 import sys
 import threading
+import time
 import webbrowser
 from functools import partial
+from urllib.parse import urlsplit
 
 import httpx2
 import pytest
@@ -266,6 +269,8 @@ def _device_login_server(
     issued: str | None = None,
     provider=PROVIDER,
     refusal: dict | None = None,
+    complete_link: bool = True,
+    pending_first: bool = False,
 ) -> None:
     monkeypatch.setattr("whitson_pvt_sdk.login.time.sleep", lambda _: None)
     httpx2_mock.add_response(
@@ -279,10 +284,21 @@ def _device_login_server(
             "device_code": "device-secret",
             "user_code": "WXYZ-1234",
             "verification_uri": f"{ISSUER}activate",
-            "verification_uri_complete": f"{ISSUER}activate?user_code=WXYZ-1234",
+            **(
+                {"verification_uri_complete": f"{ISSUER}activate?user_code=WXYZ-1234"}
+                if complete_link
+                else {}
+            ),
             "expires_in": 600,
         },
     )
+    if pending_first:
+        httpx2_mock.add_response(
+            method="POST",
+            url=TOKEN_ENDPOINT,
+            status_code=403,
+            json={"error": "authorization_pending"},
+        )
     if refusal is not None:
         httpx2_mock.add_response(method="POST", url=TOKEN_ENDPOINT, **refusal)
         return
@@ -819,6 +835,206 @@ def test_browser_login_at_a_terminal_signs_in_at_once_with_every_scope(
         assert f"Not granted: regions:write{NOT_GRANTED}" in result.stdout.splitlines()
         assert store.default_url() == base_url
     _no_secrets(result)
+
+
+OFFER = "Press Enter to open the link in your browser, or open it on any device."
+KEYBOARD = pytest.mark.skipif(
+    sys.platform == "win32", reason="Windows reads the Enter key from the console, not stdin"
+)
+
+
+class Keyboard:
+    def __init__(self, typed: bytes) -> None:
+        self.read, self._write = os.pipe()
+        os.write(self._write, typed)
+        self._closing = threading.Timer(5, self.close)
+        self._closing.start()
+
+    def close(self) -> None:
+        self._closing.cancel()
+        if self._write >= 0:
+            os.close(self._write)
+            self._write = -1
+
+    def left_unread(self) -> bytes:
+        self.close()
+        unread = b""
+        while chunk := os.read(self.read, 1024):
+            unread += chunk
+        return unread
+
+
+@pytest.fixture
+def keyboard(monkeypatch):
+    keyboards: list[Keyboard] = []
+
+    def typing(typed: bytes = b"") -> Keyboard:
+        keyboards.append(Keyboard(typed))
+        monkeypatch.setattr(
+            typer.testing._NamedTextIOWrapper, "fileno", lambda _: keyboards[-1].read
+        )
+        return keyboards[-1]
+
+    yield typing
+    for board in keyboards:
+        board.close()
+        os.close(board.read)
+
+
+@pytest.fixture
+def browser(monkeypatch):
+    opened: list[str] = []
+    monkeypatch.setenv("DISPLAY", ":0")
+    monkeypatch.setattr(webbrowser, "open", lambda url: opened.append(url) or True)
+    return opened
+
+
+def _recorded_polls(monkeypatch, before_first: threading.Event | None = None) -> list[float]:
+    sleeps: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+        if before_first is not None and len(sleeps) == 1:
+            before_first.wait(5)
+
+    monkeypatch.setattr("whitson_pvt_sdk.login.time.sleep", sleep)
+    return sleeps
+
+
+@KEYBOARD
+@pytest.mark.usefixtures("terminal")
+@pytest.mark.parametrize(
+    ("typed", "complete_link", "opened_link"),
+    [
+        (b"\n", True, f"{ISSUER}activate?user_code=WXYZ-1234"),
+        (b"\n", False, f"{ISSUER}activate"),
+        (b"", True, None),
+    ],
+    ids=["enter", "enter-without-complete-link", "never-pressed"],
+)
+def test_device_login_at_a_terminal_opens_the_link_when_enter_is_pressed(
+    base_url, httpx2_mock, monkeypatch, store, keyboard, typed, complete_link, opened_link
+):
+    _device_login_server(
+        base_url, httpx2_mock, monkeypatch, complete_link=complete_link, pending_first=True
+    )
+    httpx2_mock.add_response(url=f"{base_url}/external/v2/me", json=ME)
+    opened: list[str] = []
+    browser_called = threading.Event()
+    monkeypatch.setenv("DISPLAY", ":0")
+    monkeypatch.setattr(
+        webbrowser, "open", lambda url: opened.append(url) or browser_called.set() or True
+    )
+    sleeps = _recorded_polls(monkeypatch, browser_called if opened_link else None)
+    keyboard(typed)
+
+    started = time.monotonic()
+    result = runner.invoke(app, ["auth", "login", "--url", base_url, "--device"])
+    elapsed = time.monotonic() - started
+
+    assert result.exit_code == 0, result.stderr
+    lines = result.stderr.splitlines()
+    assert lines[0].startswith("Open ")
+    assert lines[1] == OFFER
+    assert opened == ([] if opened_link is None else [opened_link])
+    assert sleeps == [5, 5]
+    assert elapsed < 2
+    assert store.default_url() == base_url
+    _no_secrets(result)
+
+
+@KEYBOARD
+@pytest.mark.usefixtures("terminal")
+def test_a_browser_that_cannot_be_opened_on_enter_leaves_the_device_login_running(
+    base_url, httpx2_mock, monkeypatch, store, keyboard
+):
+    _device_login_server(base_url, httpx2_mock, monkeypatch, pending_first=True)
+    httpx2_mock.add_response(url=f"{base_url}/external/v2/me", json=ME)
+    tried = threading.Event()
+
+    def fail(url: str) -> bool:
+        tried.set()
+        raise OSError("no browser here")
+
+    monkeypatch.setenv("DISPLAY", ":0")
+    monkeypatch.setattr(webbrowser, "open", fail)
+    sleeps = _recorded_polls(monkeypatch, tried)
+
+    keyboard(b"\n")
+    result = runner.invoke(app, ["auth", "login", "--url", base_url, "--device"])
+
+    assert result.exit_code == 0, result.stderr
+    assert result.stderr.splitlines()[1:3] == [
+        OFFER,
+        "No browser could be started (no browser here); open the link on any device.",
+    ]
+    assert sleeps == [5, 5]
+    assert store.default_url() == base_url
+
+
+@KEYBOARD
+@pytest.mark.usefixtures("terminal")
+@pytest.mark.parametrize(
+    ("refusal", "message"),
+    [
+        (DENIED, "Error: The login was denied: You cancelled the sign-in. Nothing was stored."),
+        (EXPIRED, "Error: The login timed out after 600 s; nothing was stored."),
+    ],
+    ids=["denied", "expired"],
+)
+def test_a_device_login_waiting_for_enter_ends_on_denial_and_expiry_as_before(
+    base_url, httpx2_mock, monkeypatch, store, keyboard, browser, refusal, message
+):
+    _device_login_server(base_url, httpx2_mock, monkeypatch, refusal=refusal)
+    sleeps = _recorded_polls(monkeypatch)
+    keyboard()
+
+    started = time.monotonic()
+    result = runner.invoke(app, ["auth", "login", "--url", base_url, "--device"])
+
+    assert time.monotonic() - started < 2
+    assert result.exit_code == 3
+    assert OFFER in result.stderr.splitlines()
+    assert result.stderr.splitlines()[-1].startswith(message)
+    assert browser == []
+    assert sleeps == [5]
+    assert store.get(base_url) is None
+
+
+@KEYBOARD
+@pytest.mark.parametrize(
+    ("at_terminal", "options"),
+    [
+        (False, ["--device"]),
+        (True, ["--device", "--json"]),
+        (True, ["--device", "--yes"]),
+        (True, []),
+    ],
+    ids=["piped-stdin", "json", "yes", "browser-route-fallback"],
+)
+def test_no_enter_offer_without_a_person_at_a_terminal_asking_for_a_code(
+    base_url, httpx2_mock, monkeypatch, store, keyboard, at_terminal, options
+):
+    if at_terminal:
+        monkeypatch.setattr(typer.testing._NamedTextIOWrapper, "isatty", lambda _: True)
+    _device_login_server(base_url, httpx2_mock, monkeypatch)
+    httpx2_mock.add_response(url=f"{base_url}/external/v2/me", json=ME)
+    opened: list[str] = []
+    monkeypatch.setenv("DISPLAY", ":0")
+    monkeypatch.setattr(webbrowser, "open", lambda url: opened.append(url) or False)
+    keys = keyboard(b"typed-ahead\n")
+
+    result = runner.invoke(app, ["auth", "login", "--url", base_url, *options])
+
+    assert result.exit_code == 0, result.stderr
+    assert "Press Enter" not in result.stderr
+    assert keys.left_unread() == b"typed-ahead\n"
+    if not options:
+        assert "No browser could be started, so logging in with a code instead." in result.stderr
+        assert [urlsplit(url).path for url in opened] == ["/start"]
+    else:
+        assert opened == []
+    assert store.default_url() == base_url
 
 
 TERMINAL_TITLE = "\x1b]0;x\x07"
