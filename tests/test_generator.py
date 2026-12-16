@@ -1,7 +1,9 @@
 import json
 import sys
+from copy import deepcopy
 from importlib.util import module_from_spec, spec_from_file_location
 from types import ModuleType
+from typing import Any, get_args
 from uuid import uuid4
 
 import pytest
@@ -10,6 +12,7 @@ from sdk_generator.generate import detect_collisions, generate_model_file
 from sdk_generator.models import (
     Endpoint,
     EndpointParam,
+    SurfacePins,
 )
 from sdk_generator.naming import singular, to_snake
 from sdk_generator.openapi import (
@@ -23,6 +26,7 @@ from sdk_generator.openapi import (
     normalize_schema_titles,
     parse_endpoints,
     parse_params,
+    pin_surface,
     schema_ref_name,
 )
 from sdk_generator.render import (
@@ -395,6 +399,159 @@ def test_generated_array_root_model_accepts_root_and_exposes_root(tmp_path):
     data = module.CreateSampleListModel(root=[sample])
     assert data.root == [sample]
     assert data.model_dump() == [{"name": "S1"}]
+
+
+# ── surface pins ──
+
+IMPORT_PAYLOAD_SCHEMAS: dict[str, Any] = {
+    "SampleImportPayloadModel": {
+        "type": "object",
+        "additionalProperties": True,
+        "required": ["entity_type"],
+        "properties": {
+            "entity_type": {"const": "sample", "type": "string"},
+            "name": {"type": "string"},
+        },
+    }
+}
+WELL_SCHEMAS: dict[str, Any] = {
+    "GetWellModel": {
+        "type": "object",
+        "required": ["id"],
+        "properties": {
+            "id": {"type": "integer"},
+            "samples": {"type": "array", "items": {"type": "string"}},
+        },
+    }
+}
+EXPERIMENT_SCHEMAS: dict[str, Any] = {
+    "CCEExperimentModel": {
+        "type": "object",
+        "required": ["name", "type"],
+        "properties": {"name": {"type": "string"}, "type": {"const": "CCE", "type": "string"}},
+    },
+    "GetCCEExperimentModel": {
+        "type": "object",
+        "required": ["is_primary", "name", "type"],
+        "properties": {
+            "is_primary": {"type": "boolean"},
+            "name": {"type": "string"},
+            "type": {"const": "CCE", "type": "string"},
+        },
+    },
+    "GetSampleModel": {
+        "type": "object",
+        "properties": {
+            "experiments": {
+                "type": "array",
+                "items": {
+                    "discriminator": {
+                        "mapping": {"CCE": "#/components/schemas/GetCCEExperimentModel"},
+                        "propertyName": "type",
+                    },
+                    "oneOf": [{"$ref": "#/components/schemas/GetCCEExperimentModel"}],
+                },
+            }
+        },
+    },
+}
+
+
+def pinned_schemas(schemas: dict, pins: SurfacePins) -> dict:
+    return pin_surface({"components": {"schemas": schemas}}, pins)["components"]["schemas"]
+
+
+def test_pin_surface_keeps_a_schema_the_document_dropped(tmp_path):
+    pins = SurfacePins(
+        kept_schemas={"GasFvfUnit": {"enum": ["m3/Sm3", "bbl/scf"], "type": "string"}}
+    )
+
+    module = import_generated_models(tmp_path, pinned_schemas(WELL_SCHEMAS, pins))
+
+    assert get_args(module.GasFvfUnit.__value__) == ("m3/Sm3", "bbl/scf")
+
+
+def test_pin_surface_refuses_a_kept_schema_the_document_has_again():
+    pins = SurfacePins(kept_schemas={"GetWellModel": {"type": "object"}})
+
+    with pytest.raises(SystemExit, match="Kept schema GetWellModel is in the OpenAPI document"):
+        pinned_schemas(WELL_SCHEMAS, pins)
+
+
+def test_pin_surface_gives_a_required_const_its_value_as_default(tmp_path):
+    pins = SurfacePins(const_defaults=frozenset({("SampleImportPayloadModel", "entity_type")}))
+
+    module = import_generated_models(tmp_path, pinned_schemas(IMPORT_PAYLOAD_SCHEMAS, pins))
+
+    assert module.SampleImportPayloadModel(name="S1").entity_type == "sample"
+
+
+def test_pin_surface_refuses_a_const_default_the_document_has_already():
+    schemas = deepcopy(IMPORT_PAYLOAD_SCHEMAS)
+    schemas["SampleImportPayloadModel"]["properties"]["entity_type"]["default"] = "sample"
+    pins = SurfacePins(const_defaults=frozenset({("SampleImportPayloadModel", "entity_type")}))
+
+    with pytest.raises(SystemExit, match="SampleImportPayloadModel.entity_type is no longer"):
+        pinned_schemas(schemas, pins)
+
+
+def test_pin_surface_requires_a_property_the_document_made_optional(tmp_path):
+    pins = SurfacePins(required=frozenset({("GetWellModel", "samples")}))
+
+    module = import_generated_models(tmp_path, pinned_schemas(WELL_SCHEMAS, pins))
+
+    assert module.GetWellModel(id=1, samples=["S1"]).samples == ["S1"]
+    with pytest.raises(ValidationError, match="samples"):
+        module.GetWellModel(id=1)
+
+
+def test_pin_surface_refuses_to_require_a_property_the_document_requires():
+    schemas = deepcopy(WELL_SCHEMAS)
+    schemas["GetWellModel"]["required"] = ["id", "samples"]
+    pins = SurfacePins(required=frozenset({("GetWellModel", "samples")}))
+
+    with pytest.raises(SystemExit, match="GetWellModel.samples is no longer an optional property"):
+        pinned_schemas(schemas, pins)
+
+
+def test_pin_surface_reads_an_extending_schema_as_the_schema_it_extends(tmp_path):
+    pins = SurfacePins(substitutes={"GetCCEExperimentModel": "CCEExperimentModel"})
+
+    schemas = pinned_schemas(EXPERIMENT_SCHEMAS, pins)
+
+    assert "GetCCEExperimentModel" not in schemas
+    assert schemas["GetSampleModel"]["properties"]["experiments"]["items"] == {
+        "discriminator": {
+            "mapping": {"CCE": "#/components/schemas/CCEExperimentModel"},
+            "propertyName": "type",
+        },
+        "oneOf": [{"$ref": "#/components/schemas/CCEExperimentModel"}],
+    }
+    module = import_generated_models(tmp_path, schemas)
+    sample = module.GetSampleModel.model_validate(
+        {"experiments": [{"type": "CCE", "name": "C1", "is_primary": True}]}
+    )
+    assert type(sample.experiments[0]) is module.CCEExperimentModel
+    assert sample.experiments[0].name == "C1"
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda schema: schema["properties"].update(name={"type": "integer"}),
+        lambda schema: schema["required"].remove("name"),
+    ],
+    ids=["property differs", "property not required"],
+)
+def test_pin_surface_refuses_a_substitute_the_schema_no_longer_extends(change):
+    schemas = deepcopy(EXPERIMENT_SCHEMAS)
+    change(schemas["GetCCEExperimentModel"])
+    pins = SurfacePins(substitutes={"GetCCEExperimentModel": "CCEExperimentModel"})
+
+    with pytest.raises(
+        SystemExit, match="GetCCEExperimentModel no longer extends CCEExperimentModel"
+    ):
+        pinned_schemas(schemas, pins)
 
 
 # ── resource inference ──

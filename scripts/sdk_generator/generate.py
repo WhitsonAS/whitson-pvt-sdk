@@ -13,9 +13,9 @@ from datamodel_code_generator.enums import DataModelType
 from datamodel_code_generator.format import Formatter
 from datamodel_code_generator.parser import LiteralType
 
-from sdk_generator.config import GENERATED_DIR, HTTP_METHODS, SUPPORTED_VERSIONS
+from sdk_generator.config import GENERATED_DIR, HTTP_METHODS, SUPPORTED_VERSIONS, SURFACE_PINS
 from sdk_generator.models import Endpoint
-from sdk_generator.openapi import SCHEMA_REF_PREFIX, load_openapi, parse_endpoints
+from sdk_generator.openapi import SCHEMA_REF_PREFIX, load_openapi, parse_endpoints, pin_surface
 from sdk_generator.render import format_python, render_resources
 
 LIST_TYPE_ALIAS_RE = re.compile(
@@ -29,7 +29,7 @@ def main() -> None:
     versions = SUPPORTED_VERSIONS if args.version == "all" else (args.version,)
 
     for version in versions:
-        spec = load_openapi(version, args.openapi, args.base_url)
+        spec = pin_surface(load_openapi(version, args.openapi, args.base_url), SURFACE_PINS)
         if not args.endpoints_only:
             generate_models(
                 version,

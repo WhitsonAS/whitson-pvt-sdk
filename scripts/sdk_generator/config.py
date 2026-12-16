@@ -1,7 +1,7 @@
 from pathlib import Path
 from typing import get_args
 
-from sdk_generator.models import EndpointOverride, Version
+from sdk_generator.models import EndpointOverride, SurfacePins, Version
 
 ROOT = Path(__file__).resolve().parents[2]
 SDK_DIR = ROOT / "whitson_pvt_sdk"
@@ -63,6 +63,35 @@ OVERRIDES: dict[tuple[str, str, str], EndpointOverride] = {
     ("v2", "put", "/samples/{sample_id}"): EndpointOverride(response_model="GetSampleModel"),
     ("v2", "put", "/samples/bulk"): EndpointOverride(response_model="GetSampleListModel"),
 }
+
+SURFACE_PINS = SurfacePins(
+    kept_schemas={"GasFvfUnit": {"enum": ["m3/Sm3", "bbl/scf"], "type": "string"}},
+    const_defaults=frozenset(
+        (f"{kind}ImportPayloadModel", "entity_type")
+        for kind in ("Composition", "Experiment", "File", "Report", "Sample", "Well")
+    ),
+    required=frozenset(
+        {
+            ("GetBlackOilTableModel", "feed_composition"),
+            ("GetBlackOilTableModel", "injection_composition"),
+            ("GetFluidModelModel", "adjusted_compositions"),
+            ("GetProjectWithFluidModelsModel", "fluid_models"),
+            ("GetProjectWithFluidModelsModel", "samples"),
+            ("GetWellModel", "samples"),
+        }
+    ),
+    substitutes={
+        "GetCCEExperimentModel": "CCEExperimentModel",
+        "GetCVDExperimentModel": "CVDExperimentModel",
+        "GetDLEExperimentModel": "DLEExperimentModel",
+        "GetMSSExperimentModel": "MSSExperimentModel",
+        "GetTBPExperimentModel": "TBPExperimentModel",
+        "GetVISCOExperimentModel": "VISCOExperimentModel",
+        "GetSlimtubeExperimentModel": "SlimtubeExperimentModel",
+        "GetSwellTestExperimentModel": "SwellTestExperimentModel",
+        "GetMultiContactExperimentModel": "MultiContactExperimentModel",
+    },
+)
 
 RESOURCE_CLASS_NAMES = {
     "black_oil_tables": "BlackOilTables",

@@ -7,7 +7,14 @@ from urllib.request import urlopen
 from datamodel_code_generator.parser.base import title_to_class_name
 
 from sdk_generator.config import EXCLUDED_RESOURCES, HTTP_METHODS, OVERRIDES
-from sdk_generator.models import BodyKind, Endpoint, EndpointParam, HTTPMethod, Version
+from sdk_generator.models import (
+    BodyKind,
+    Endpoint,
+    EndpointParam,
+    HTTPMethod,
+    SurfacePins,
+    Version,
+)
 from sdk_generator.naming import singular, to_snake
 
 JsonObject = dict[str, Any]
@@ -60,6 +67,56 @@ def normalize_schema_titles(spec: JsonObject) -> JsonObject:
 
     rewrite_schema_refs(normalized, renames)
     return normalized
+
+
+def pin_surface(spec: JsonObject, pins: SurfacePins) -> JsonObject:
+    pinned = deepcopy(spec)
+    schemas = pinned["components"]["schemas"]
+
+    for name, schema in pins.kept_schemas.items():
+        if name in schemas:
+            raise SystemExit(f"Kept schema {name} is in the OpenAPI document again")
+        schemas[name] = deepcopy(schema)
+
+    for schema_name, property_name in pins.const_defaults:
+        schema = schemas[schema_name]
+        prop = schema["properties"][property_name]
+        required = schema.get("required", [])
+        if "const" not in prop or "default" in prop or property_name not in required:
+            raise SystemExit(f"{schema_name}.{property_name} is no longer a required const")
+        prop["default"] = prop["const"]
+        schema["required"] = [name for name in required if name != property_name]
+
+    for schema_name, property_name in pins.required:
+        schema = schemas[schema_name]
+        required = schema.get("required", [])
+        if property_name not in schema["properties"] or property_name in required:
+            raise SystemExit(f"{schema_name}.{property_name} is no longer an optional property")
+        schema["required"] = [*required, property_name]
+
+    for name, substitute in pins.substitutes.items():
+        schema, kept = schemas.pop(name), schemas[substitute]
+        if any(
+            schema["properties"].get(prop) != value for prop, value in kept["properties"].items()
+        ) or not set(kept.get("required", [])) <= set(schema.get("required", [])):
+            raise SystemExit(f"{name} no longer extends {substitute}")
+    replace_strings(
+        pinned,
+        {
+            f"{SCHEMA_REF_PREFIX}{name}": f"{SCHEMA_REF_PREFIX}{substitute}"
+            for name, substitute in pins.substitutes.items()
+        },
+    )
+    return pinned
+
+
+def replace_strings(value: Any, replacements: dict[str, str]) -> None:
+    children = value.items() if isinstance(value, dict) else enumerate(value)
+    for key, child in children:
+        if isinstance(child, str) and child in replacements:
+            value[key] = replacements[child]
+        elif isinstance(child, dict | list):
+            replace_strings(child, replacements)
 
 
 def rewrite_schema_refs(value: Any, renames: dict[str, str]) -> None:

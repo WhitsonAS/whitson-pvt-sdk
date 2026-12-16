@@ -22,6 +22,7 @@ Start by reading the relevant existing module before changing behavior. Keep edi
 - Without a live API, pass a saved spec: `uv run python scripts/generate_sdk.py v2 --openapi path/to/openapi.json`.
 - Schemas reachable from any response get `extra="ignore"` even when the spec sets `additionalProperties: false`, so additive server changes do not break installed clients; request-only schemas keep `extra="forbid"`.
 - 1.x sends only legacy client credentials, which have every scope. Updates the spec answers with a union (an id-only model without the read scope, or the full model) return the full model through `OVERRIDES`; the generator refuses a union response without one.
+- `SURFACE_PINS` in `scripts/sdk_generator/config.py` keeps the 1.4.0 public surface when the spec changes: schemas the spec dropped, const defaults, properties full-access credentials always receive, and response schemas read as the schema they extend. A pin that no longer matches the spec stops generation.
 - The repo-specific generator lives in `scripts/sdk_generator/`. It runs `ruff check --fix --select I,F401` and `ruff format` on rendered endpoint/resource files, so generated files should not require a second formatting pass.
 - Put hand-maintained shared models in `whitson_pvt_sdk/shared/models.py`; avoid hand-editing generated files unless intentionally patching generated output when the API spec is unavailable.
 - Authentication is excluded from generated resources via `EXCLUDED_RESOURCES`; keep auth as transport infrastructure, not as `client.authentication`.

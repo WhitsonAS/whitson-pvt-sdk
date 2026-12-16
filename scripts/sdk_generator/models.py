@@ -1,4 +1,4 @@
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -29,6 +29,15 @@ class EndpointOverride(BaseModel):
     return_kind: ReturnKind | None = None
     model_dump_expr: str | None = None
     filename_expr: str | None = None
+
+
+class SurfacePins(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    kept_schemas: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    const_defaults: frozenset[tuple[str, str]] = frozenset()
+    required: frozenset[tuple[str, str]] = frozenset()
+    substitutes: dict[str, str] = Field(default_factory=dict)
 
 
 class Endpoint(BaseModel):
