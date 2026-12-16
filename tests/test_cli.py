@@ -190,21 +190,16 @@ def _scenario(name, base_url, httpx2_mock, monkeypatch, store_login) -> list[str
             return ["auth", "status"]
 
 
+@pytest.mark.usefixtures("no_display")
 @pytest.mark.parametrize("name", ["login", "denied", "timed-out", "status", "error"])
 def test_colour_only_on_a_terminal_and_never_changes_the_text(
-    base_url, httpx2_mock, monkeypatch, store, store_login, name
+    base_url, httpx2_mock, monkeypatch, request, store, store_login, name
 ):
-    monkeypatch.delenv("NO_COLOR", raising=False)
-    monkeypatch.delenv("FORCE_COLOR", raising=False)
     plain = runner.invoke(app, _scenario(name, base_url, httpx2_mock, monkeypatch, store_login))
     monkeypatch.setenv("FORCE_COLOR", "1")
     coloured = runner.invoke(app, _scenario(name, base_url, httpx2_mock, monkeypatch, store_login))
     monkeypatch.delenv("FORCE_COLOR")
-    monkeypatch.setattr(typer.testing._NamedTextIOWrapper, "isatty", lambda _: True)
-    monkeypatch.setenv("NO_COLOR", "1")
-    for variable in ("DISPLAY", "WAYLAND_DISPLAY", "BROWSER", "SSH_CONNECTION", "SSH_TTY"):
-        monkeypatch.delenv(variable, raising=False)
-    monkeypatch.setattr(sys, "platform", "linux")
+    request.getfixturevalue("terminal")
     no_colour = runner.invoke(app, _scenario(name, base_url, httpx2_mock, monkeypatch, store_login))
 
     assert plain.exit_code == coloured.exit_code == no_colour.exit_code
@@ -918,6 +913,13 @@ def terminal(monkeypatch):
     monkeypatch.setenv("NO_COLOR", "1")
 
 
+@pytest.fixture
+def no_display(monkeypatch):
+    for variable in ("DISPLAY", "WAYLAND_DISPLAY", "BROWSER", "SSH_CONNECTION", "SSH_TTY"):
+        monkeypatch.delenv(variable, raising=False)
+    monkeypatch.setattr(sys, "platform", "linux")
+
+
 @pytest.mark.usefixtures("terminal")
 @pytest.mark.parametrize("cancelled", [False, True], ids=["signed-in", "cancelled"])
 def test_browser_login_at_a_terminal_signs_in_at_once_with_every_scope(
@@ -987,9 +989,6 @@ def test_browser_login_at_a_terminal_signs_in_at_once_with_every_scope(
 
 
 OFFER = "Press Enter to open the link in your browser, or open it on any device."
-KEYBOARD = pytest.mark.skipif(
-    sys.platform == "win32", reason="Windows reads the Enter key from the console, not stdin"
-)
 
 
 class Keyboard:
@@ -1018,6 +1017,8 @@ class Keyboard:
 
 @pytest.fixture
 def keyboard(monkeypatch):
+    if sys.platform == "win32":
+        pytest.skip("Windows reads the Enter key from the console, not stdin")
     keyboards: list[Keyboard] = []
 
     def typing(typed: bytes = b"") -> Keyboard:
@@ -1033,14 +1034,6 @@ def keyboard(monkeypatch):
         os.close(board.read)
 
 
-@pytest.fixture
-def browser(monkeypatch):
-    opened: list[str] = []
-    monkeypatch.setenv("DISPLAY", ":0")
-    monkeypatch.setattr(webbrowser, "open", lambda url: opened.append(url) or True)
-    return opened
-
-
 def _recorded_polls(monkeypatch, before_first: threading.Event | None = None) -> list[float]:
     sleeps: list[float] = []
 
@@ -1048,6 +1041,8 @@ def _recorded_polls(monkeypatch, before_first: threading.Event | None = None) ->
         sleeps.append(seconds)
         if before_first is not None and len(sleeps) == 1:
             before_first.wait(5)
+            for reader in _enter_readers():
+                reader.join(2)
 
     monkeypatch.setattr("whitson_pvt_sdk.login.time.sleep", sleep)
     return sleeps
@@ -1057,7 +1052,7 @@ def _enter_readers() -> list[threading.Thread]:
     return [thread for thread in threading.enumerate() if thread.name == "wpvt-enter"]
 
 
-@KEYBOARD
+@pytest.mark.usefixtures("no_display")
 @pytest.mark.parametrize(
     ("display", "typed", "spinner"),
     [(False, b"", True), (True, b"\n", True), (True, b"", False)],
@@ -1066,25 +1061,14 @@ def _enter_readers() -> list[threading.Thread]:
 def test_a_terminal_shows_a_spinner_while_the_code_waits_unless_enter_is_still_offered(
     base_url, httpx2_mock, monkeypatch, store, keyboard, display, typed, spinner
 ):
-    monkeypatch.delenv("NO_COLOR", raising=False)
     monkeypatch.setattr(typer.testing._NamedTextIOWrapper, "isatty", lambda _: True)
-    for variable in ("DISPLAY", "WAYLAND_DISPLAY", "BROWSER", "SSH_CONNECTION", "SSH_TTY"):
-        monkeypatch.delenv(variable, raising=False)
-    monkeypatch.setattr(sys, "platform", "linux")
     _device_login_server(base_url, httpx2_mock, monkeypatch, pending_first=True)
     httpx2_mock.add_response(url=f"{base_url}/external/v2/me", json=ME)
     browser_called = threading.Event()
     if display:
         monkeypatch.setenv("DISPLAY", ":0")
         monkeypatch.setattr(webbrowser, "open", lambda _: browser_called.set() or True)
-
-    def poll(seconds: float) -> None:
-        if typed:
-            browser_called.wait(5)
-            for reader in _enter_readers():
-                reader.join(2)
-
-    monkeypatch.setattr("whitson_pvt_sdk.login.time.sleep", poll)
+    _recorded_polls(monkeypatch, browser_called if typed else None)
     keyboard(typed)
 
     result = runner.invoke(app, ["auth", "login", "--url", base_url, "--device"])
@@ -1097,7 +1081,6 @@ def test_a_terminal_shows_a_spinner_while_the_code_waits_unless_enter_is_still_o
     assert "\x1b[" in result.stdout
 
 
-@KEYBOARD
 @pytest.mark.usefixtures("terminal")
 @pytest.mark.parametrize(
     ("typed", "complete_link", "options", "opened_link"),
@@ -1141,7 +1124,6 @@ def test_device_login_at_a_terminal_opens_the_link_when_enter_is_pressed(
     _no_secrets(result)
 
 
-@KEYBOARD
 @pytest.mark.usefixtures("terminal")
 def test_enter_opens_the_link_once_however_many_lines_are_typed(
     base_url, httpx2_mock, monkeypatch, store, keyboard
@@ -1158,14 +1140,9 @@ def test_enter_opens_the_link_once_however_many_lines_are_typed(
         browser_called.set()
         return True
 
-    def poll(seconds: float) -> None:
-        browser_called.wait(5)
-        for reader in _enter_readers():
-            reader.join(2)
-
     monkeypatch.setenv("DISPLAY", ":0")
     monkeypatch.setattr(webbrowser, "open", open_once_typed_again)
-    monkeypatch.setattr("whitson_pvt_sdk.login.time.sleep", poll)
+    _recorded_polls(monkeypatch, browser_called)
 
     result = runner.invoke(app, ["auth", "login", "--url", base_url, "--device"])
 
@@ -1174,7 +1151,6 @@ def test_enter_opens_the_link_once_however_many_lines_are_typed(
     assert keys.left_unread() == b"\n"
 
 
-@KEYBOARD
 @pytest.mark.usefixtures("terminal")
 def test_a_browser_that_cannot_be_opened_on_enter_leaves_the_device_login_running(
     base_url, httpx2_mock, monkeypatch, store, keyboard
@@ -1204,20 +1180,22 @@ def test_a_browser_that_cannot_be_opened_on_enter_leaves_the_device_login_runnin
     assert store.default_url() == base_url
 
 
-@KEYBOARD
 @pytest.mark.usefixtures("terminal")
 @pytest.mark.parametrize(
-    ("refusal", "exit_code", "message"),
+    ("refusal", "message"),
     [
-        (DENIED, 3, "Error: The login was denied: You cancelled the sign-in. Nothing was stored."),
-        (EXPIRED, 3, "Error: The login timed out after 600 s; nothing was stored."),
-        (None, 3, "Error: https://dev.pvt.whitson.com rejected the new login: Token revoked."),
+        (DENIED, "Error: The login was denied: You cancelled the sign-in. Nothing was stored."),
+        (EXPIRED, "Error: The login timed out after 600 s; nothing was stored."),
+        (None, "Error: https://dev.pvt.whitson.com rejected the new login: Token revoked."),
     ],
     ids=["denied", "expired", "identity-check-failed"],
 )
 def test_a_device_login_waiting_for_enter_ends_on_denial_expiry_and_errors_as_before(
-    base_url, httpx2_mock, monkeypatch, store, keyboard, browser, refusal, exit_code, message
+    base_url, httpx2_mock, monkeypatch, store, keyboard, refusal, message
 ):
+    opened: list[str] = []
+    monkeypatch.setenv("DISPLAY", ":0")
+    monkeypatch.setattr(webbrowser, "open", lambda url: opened.append(url) or True)
     _device_login_server(base_url, httpx2_mock, monkeypatch, refusal=refusal)
     if refusal is None:
         httpx2_mock.add_response(
@@ -1230,16 +1208,15 @@ def test_a_device_login_waiting_for_enter_ends_on_denial_expiry_and_errors_as_be
     result = runner.invoke(app, ["auth", "login", "--url", base_url, "--device"])
 
     assert time.monotonic() - started < 2
-    assert result.exit_code == exit_code
+    assert result.exit_code == 3
     assert OFFER in result.stderr.splitlines()
     assert result.stderr.splitlines()[-1].startswith(message)
-    assert browser == []
+    assert opened == []
     assert sleeps == [5]
     assert store.get(base_url) is None
     assert _enter_readers() == []
 
 
-@KEYBOARD
 @pytest.mark.parametrize(
     ("at_terminal", "options"),
     [
@@ -1250,11 +1227,10 @@ def test_a_device_login_waiting_for_enter_ends_on_denial_expiry_and_errors_as_be
     ids=["piped-stdin", "json", "browser-route-fallback"],
 )
 def test_no_enter_offer_without_a_person_at_a_terminal_asking_for_a_code(
-    base_url, httpx2_mock, monkeypatch, store, keyboard, at_terminal, options
+    base_url, httpx2_mock, monkeypatch, request, store, keyboard, at_terminal, options
 ):
     if at_terminal:
-        monkeypatch.setattr(typer.testing._NamedTextIOWrapper, "isatty", lambda _: True)
-        monkeypatch.setenv("NO_COLOR", "1")
+        request.getfixturevalue("terminal")
     _device_login_server(base_url, httpx2_mock, monkeypatch)
     httpx2_mock.add_response(url=f"{base_url}/external/v2/me", json=ME)
     opened: list[str] = []
@@ -1283,7 +1259,7 @@ with waiting(json_output=False) as show:
     show("Waiting B")
 """
 DEVICE_CODE_CHILD = f"""
-import sys, threading, time
+import sys, threading
 from datetime import UTC, datetime
 from whitson_pvt_sdk.cli._enter import NoOffer, OpenOnEnter, offering
 from whitson_pvt_sdk.cli._output import waiting
@@ -1302,11 +1278,13 @@ code = DeviceCode(
     expires_in=600,
     expires_at=datetime.now(UTC),
 )
-with waiting(json_output=False) as show, offering(offer, show) as offer_link:
-    offer_link(code)
-    if sys.argv[1] == "offer":
-        opened.wait(10)
-    time.sleep(0.3)
+with waiting(json_output=False) as show:
+    with offering(offer, lambda: show("Waiting for the code to be confirmed")) as offer_link:
+        offer_link(code)
+        opened.wait(10 if sys.argv[1] == "offer" else 0)
+        for reader in threading.enumerate():
+            if reader.name == "wpvt-enter":
+                reader.join(10)
 """
 
 
@@ -1347,15 +1325,12 @@ def test_the_spinner_leaves_only_notes_on_the_terminal(child, press_enter, drawn
     import pty
 
     terminal, child_end = pty.openpty()
-    environment = {
-        key: value for key, value in os.environ.items() if key not in ("NO_COLOR", "FORCE_COLOR")
-    }
     process = subprocess.Popen(
         [sys.executable, "-c", *child],
         stdin=child_end,
         stdout=subprocess.PIPE,
         stderr=child_end,
-        env={**environment, "TERM": "xterm"},
+        env={**os.environ, "TERM": "xterm"},
     )
     os.close(child_end)
     output = b""
@@ -1458,12 +1433,10 @@ def test_wpvt_without_an_extra_prints_the_install_command(missing, argv, extra):
     ],
     ids=["no-display", "ssh"],
 )
+@pytest.mark.usefixtures("no_display")
 def test_no_browser_is_started_without_a_display(monkeypatch, environment, reason):
-    for name in ("DISPLAY", "WAYLAND_DISPLAY", "BROWSER", "SSH_CONNECTION", "SSH_TTY"):
-        monkeypatch.delenv(name, raising=False)
     for name, value in environment.items():
         monkeypatch.setenv(name, value)
-    monkeypatch.setattr(sys, "platform", "linux")
     started: list[str] = []
     monkeypatch.setattr(webbrowser, "open", lambda url: started.append(url) or True)
 

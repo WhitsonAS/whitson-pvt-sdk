@@ -635,7 +635,8 @@ when the browser has not opened the link after `start_timeout` (60 s), the login
 a code and passes `"<reason>, so logging in with a code instead."` to `output`. `output=`
 receives progress as `Notice`: a line of text, or a `DeviceCode` (`verification_uri`,
 `verification_uri_complete`, `user_code`, `expires_in`, `expires_at` and `message`, the
-sentence to show or pass on).
+sentence to show or pass on; its `link` and `expiry` are the parts of `message` naming the link
+to open and when the code expires).
 
 `login()` also takes `verify=`, a function called with the new login before it is stored;
 `login()` returns its result. It receives `NewLogin`: the URL, the new access token as an

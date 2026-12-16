@@ -206,7 +206,10 @@ def login_command(
             )
             method = DeviceLogin()
 
-        with waiting(json_output=json_output) as wait, offering(offer, wait) as offer_link:
+        with (
+            waiting(json_output=json_output) as wait,
+            offering(offer, partial(wait, "Waiting for the code to be confirmed")) as offer_link,
+        ):
 
             def show(notice: Notice) -> None:
                 match notice:
@@ -412,16 +415,8 @@ def _granted(report: LoginReport) -> list[Styled]:
 
 
 def _show_code(code: DeviceCode) -> None:
-    link = code.verification_uri_complete or code.verification_uri
     note(
-        marked(
-            code.message,
-            {
-                link: "link",
-                code.user_code: "emphasis",
-                code.message.partition(" to log in. ")[2]: "muted",
-            },
-        )
+        marked(code.message, {code.link: "link", code.user_code: "emphasis", code.expiry: "muted"})
     )
     note("")
     note(line("  ", styled(code.user_code, "emphasis")))

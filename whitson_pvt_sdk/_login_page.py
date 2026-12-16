@@ -1,5 +1,5 @@
 from typing import Literal
-from urllib.parse import urlencode, urlsplit, urlunsplit
+from urllib.parse import urlencode
 
 from pydantic import BaseModel, ConfigDict
 
@@ -95,8 +95,7 @@ def login_answer(outcome: Outcome, result_url: str | None) -> Page | Redirect:
             return _page(outcome)
     if result_url is None:
         return _page(outcome)
-    query = urlencode({"result": result})
-    return Redirect(location=urlunsplit(urlsplit(result_url)._replace(query=query, fragment="")))
+    return Redirect(location=f"{result_url}?{urlencode({'result': result})}")
 
 
 def _page(outcome: Outcome) -> Page:

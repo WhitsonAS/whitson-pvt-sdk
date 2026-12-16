@@ -6,6 +6,7 @@ import re
 import socket
 import struct
 import threading
+from collections.abc import Callable
 from urllib.parse import urlencode, urlsplit
 
 import pytest
@@ -17,6 +18,7 @@ from tests.conftest import (
     ISSUER,
     PROVIDER,
     TOKEN_ENDPOINT,
+    PageResponse,
     active_login,
     auth_config,
     form,
@@ -87,24 +89,46 @@ def _keep(new: NewLogin) -> NewLogin:
     return new
 
 
-def _browser_later(start_url: str, responses, then) -> threading.Thread:
-    def browse():
+def _browser_login(
+    base_url: str,
+    sign_in: Callable[[str], list[str]],
+    *,
+    timeout: float = 5,
+    output: Callable[[Notice], None] = print,
+) -> tuple[NewLogin | LoginDenied | LoginTimedOut | LoginError, list[PageResponse]]:
+    responses: list[PageResponse] = []
+    visits: list[threading.Thread] = []
+
+    def browse(start_url: str) -> None:
         if urlsplit(start_url).hostname != "127.0.0.1":
             return
         start = open_page(start_url)
         responses.append(start)
-        for url in then(start.location or ""):
+        for url in sign_in(start.location or ""):
             responses.append(open_page(url))
 
-    thread = threading.Thread(target=browse)
-    thread.start()
-    return thread
+    def open_browser(url: str) -> BrowserOpened:
+        visits.append(threading.Thread(target=browse, args=(url,)))
+        visits[-1].start()
+        return BrowserOpened()
+
+    try:
+        outcome: NewLogin | LoginDenied | LoginTimedOut | LoginError = login(
+            base_url,
+            BrowserLogin(open_browser=open_browser, timeout=timeout),
+            output=output,
+            verify=_keep,
+        )
+    except LoginError as refusal:
+        outcome = refusal
+    visits.pop().join()
+    return outcome, responses
 
 
 @pytest.mark.usefixtures("authorization_server")
 def test_browser_login_completes_through_the_loopback_callback(base_url, httpx2_mock, store):
     httpx2_mock.add_response(method="POST", url=TOKEN_ENDPOINT, json=TOKENS)
-    authorized, messages, responses, visits = [], [], [], []
+    authorized, messages = [], []
 
     def sign_in(authorize: str) -> list[str]:
         authorized.append(authorize)
@@ -113,17 +137,7 @@ def test_browser_login_completes_through_the_loopback_callback(base_url, httpx2_
         stray = redirect.replace("/callback", "/favicon.ico")
         return [stray, f"{redirect}?code=the-code&state={query['state']}"]
 
-    def open_browser(url: str) -> BrowserOpened:
-        visits.append(_browser_later(url, responses, sign_in))
-        return BrowserOpened()
-
-    new = login(
-        base_url,
-        BrowserLogin(open_browser=open_browser, timeout=10),
-        output=messages.append,
-        verify=_keep,
-    )
-    visits.pop().join()
+    new, responses = _browser_login(base_url, sign_in, timeout=10, output=messages.append)
 
     authorize = query_params(authorized[0])
     assert authorized[0].startswith(f"{AUTHORIZE}?")
@@ -180,7 +194,6 @@ def test_browser_callback_with_another_state_is_rejected(
 ):
     if then_valid:
         httpx2_mock.add_response(method="POST", url=TOKEN_ENDPOINT, json=TOKENS)
-    responses, visits = [], []
 
     def sign_in(authorize: str) -> list[str]:
         query = query_params(authorize)
@@ -194,23 +207,14 @@ def test_browser_callback_with_another_state_is_rejected(
         valid = [f"{redirect}?code=the-code&state={query['state']}"] if then_valid else []
         return forged + valid
 
-    def open_browser(url: str) -> BrowserOpened:
-        visits.append(_browser_later(url, responses, sign_in))
-        return BrowserOpened()
-
-    def attempt():
-        return login(
-            base_url, BrowserLogin(open_browser=open_browser, timeout=2), output=print, verify=_keep
-        )
+    outcome, responses = _browser_login(base_url, sign_in, timeout=2)
 
     if then_valid:
-        new = attempt()
-        assert isinstance(new, NewLogin)
-        assert new.credential.token == active_login(store, base_url).access_token
+        assert isinstance(outcome, NewLogin)
+        assert outcome.credential.token == active_login(store, base_url).access_token
     else:
-        assert attempt() == LoginTimedOut(seconds=2)
+        assert outcome == LoginTimedOut(seconds=2)
         assert store.get(base_url) is None
-    visits.pop().join()
 
     other_login = (400, "Unexpected login")
     finished = STARTED if advertised else LOGGED_IN
@@ -247,7 +251,7 @@ def test_the_listener_answers_any_other_request_with_a_fixed_page(
 ):
     httpx2_mock.add_response(method="POST", url=TOKEN_ENDPOINT, json=TOKENS)
     method = request_line.split(b" ")[0].decode()
-    raw, responses, visits = [], [], []
+    raw = []
 
     def sign_in(authorize: str) -> list[str]:
         query = query_params(authorize)
@@ -255,14 +259,7 @@ def test_the_listener_answers_any_other_request_with_a_fixed_page(
         raw.append(_raw_request(redirect, request_line + b"\r\nContent-Length: 0\r\n\r\n"))
         return [f"{redirect}?code=the-code&state={query['state']}"]
 
-    def open_browser(url: str) -> BrowserOpened:
-        visits.append(_browser_later(url, responses, sign_in))
-        return BrowserOpened()
-
-    new = login(
-        base_url, BrowserLogin(open_browser=open_browser, timeout=5), output=print, verify=_keep
-    )
-    visits.pop().join()
+    new, responses = _browser_login(base_url, sign_in)
 
     [answer] = raw
     head, _, body = answer.partition("\r\n\r\n")
@@ -293,7 +290,6 @@ def test_a_request_that_fails_inside_the_listener_prints_nothing(
     base_url, httpx2_mock, store, capfd
 ):
     httpx2_mock.add_response(method="POST", url=TOKEN_ENDPOINT, json=TOKENS)
-    responses, visits = [], []
 
     def sign_in(authorize: str) -> list[str]:
         query = query_params(authorize)
@@ -301,17 +297,7 @@ def test_a_request_that_fails_inside_the_listener_prints_nothing(
             _reset_request(query["redirect_uri"], b"GET /favicon.ico HTTP/1.1\r\n" * 2000)
         return [f"{query['redirect_uri']}?code=the-code&state={query['state']}"]
 
-    def open_browser(url: str) -> BrowserOpened:
-        visits.append(_browser_later(url, responses, sign_in))
-        return BrowserOpened()
-
-    new = login(
-        base_url,
-        BrowserLogin(open_browser=open_browser, timeout=5),
-        output=lambda _: None,
-        verify=_keep,
-    )
-    visits.pop().join()
+    new, responses = _browser_login(base_url, sign_in, output=lambda _: None)
 
     assert [response.outcome for response in responses] == [STARTED, LOGGED_IN]
     assert isinstance(new, NewLogin)
@@ -321,12 +307,12 @@ def test_a_request_that_fails_inside_the_listener_prints_nothing(
 @pytest.mark.parametrize(
     ("context", "kept"),
     [
-        ({"deployment": "https://dev.pvt.whitson.com"}, RESULT_PAGE),
-        ({"deployment": "https://other.pvt.whitson.com"}, None),
+        ({"url": "https://dev.pvt.whitson.com/external/v2/auth/config"}, RESULT_PAGE),
+        ({"url": "https://other.pvt.whitson.com/external/v2/auth/config"}, None),
         (None, None),
         ({}, None),
-        ({"deployment": 1}, None),
-        ({"url": "https://dev.pvt.whitson.com"}, None),
+        ({"url": 1}, None),
+        ({"deployment": "https://dev.pvt.whitson.com"}, None),
     ],
     ids=["its-deployment", "other-deployment", "no-context", "empty", "not-a-string", "other-key"],
 )
@@ -354,7 +340,7 @@ def test_a_browser_login_refused_after_sign_in_stores_nothing(
     base_url, httpx2_mock, store, store_login, error, page
 ):
     previous = store_login(base_url, access="old-access", refresh="old-refresh")
-    responses, visits, sent = [], [], []
+    sent = []
 
     def sign_in(authorize: str) -> list[str]:
         query = query_params(authorize)
@@ -362,17 +348,7 @@ def test_a_browser_login_refused_after_sign_in_stores_nothing(
         params = urlencode({**error, "state": query["state"]})
         return [f"{query['redirect_uri']}?{params}"]
 
-    def open_browser(url: str) -> BrowserOpened:
-        visits.append(_browser_later(url, responses, sign_in))
-        return BrowserOpened()
-
-    try:
-        outcome: NewLogin | LoginDenied | LoginTimedOut | LoginError = login(
-            base_url, BrowserLogin(open_browser=open_browser, timeout=5), output=print, verify=_keep
-        )
-    except LoginError as refusal:
-        outcome = refusal
-    visits.pop().join()
+    outcome, responses = _browser_login(base_url, sign_in)
 
     if page == CANCELLED_PAGE:
         assert outcome == LoginDenied(reason=error.get("error_description"))
@@ -409,7 +385,7 @@ def test_a_finished_login_sends_the_browser_to_the_deployments_result_page(
 ):
     if result == "logged_in":
         httpx2_mock.add_response(method="POST", url=TOKEN_ENDPOINT, json=TOKENS)
-    raw, sent, responses, visits = [], [], [], []
+    raw, sent = [], []
 
     def sign_in(authorize: str) -> list[str]:
         query = query_params(authorize)
@@ -424,17 +400,7 @@ def test_a_finished_login_sends_the_browser_to_the_deployments_result_page(
         )
         return []
 
-    def open_browser(url: str) -> BrowserOpened:
-        visits.append(_browser_later(url, responses, sign_in))
-        return BrowserOpened()
-
-    try:
-        outcome: NewLogin | LoginDenied | LoginTimedOut | LoginError = login(
-            base_url, BrowserLogin(open_browser=open_browser, timeout=5), output=print, verify=_keep
-        )
-    except LoginError as refusal:
-        outcome = refusal
-    visits.pop().join()
+    outcome, _ = _browser_login(base_url, sign_in)
 
     [answer] = raw
     head, _, body = answer.partition("\r\n\r\n")
@@ -528,20 +494,12 @@ def test_a_result_page_off_the_deployment_is_ignored_for_the_local_page(
     base_url, httpx2_mock, store
 ):
     httpx2_mock.add_response(method="POST", url=TOKEN_ENDPOINT, json=TOKENS)
-    responses, visits = [], []
 
     def sign_in(authorize: str) -> list[str]:
         query = query_params(authorize)
         return [f"{query['redirect_uri']}?code=the-code&state={query['state']}"]
 
-    def open_browser(url: str) -> BrowserOpened:
-        visits.append(_browser_later(url, responses, sign_in))
-        return BrowserOpened()
-
-    new = login(
-        base_url, BrowserLogin(open_browser=open_browser, timeout=5), output=print, verify=_keep
-    )
-    visits.pop().join()
+    new, responses = _browser_login(base_url, sign_in)
 
     assert [response.outcome for response in responses] == [STARTED, LOGGED_IN]
     assert responses[1].location is None

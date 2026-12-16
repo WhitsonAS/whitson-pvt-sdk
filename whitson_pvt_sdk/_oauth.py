@@ -21,9 +21,9 @@ _RESULT_PATH = r"(?:/(?!\.\.?(?:/|$))[A-Za-z0-9\-._~!$&'()*+,;=:@]+)*"
 
 # Not the generated AuthConfig: the issuer must pass SecureUrl before login trusts the
 # deployment, scopes stay str so a scope added on the server does not break login, and
-# login_result_url is kept only as the exact origin of the deployment that fetch_auth_config
-# passes as validation context (which host_trust already held to https, http only on this
-# machine) followed by _RESULT_PATH, so a deployment cannot send the browser to another site.
+# login_result_url is kept only as the exact origin of the URL the config was fetched from (the
+# deployment, which host_trust already held to https, http only on this machine) followed by
+# _RESULT_PATH, so a deployment cannot send the browser to another site.
 class AuthConfig(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -38,8 +38,8 @@ class AuthConfig(BaseModel):
     @classmethod
     def _on_the_deployment(cls, value: object, info: ValidationInfo) -> str | None:
         match value, info.context:
-            case str() as url, {"deployment": str(deployment)} if re.fullmatch(
-                re.escape(origin(deployment)) + _RESULT_PATH, url
+            case str() as url, {"url": str(fetched)} if re.fullmatch(
+                re.escape(origin(fetched)) + _RESULT_PATH, url
             ):
                 return url
             case _:
@@ -114,7 +114,7 @@ def fetch_auth_config(http: httpx2.Client, base_url: str) -> AuthConfig:
     response = _send(http, "GET", url)
     if response.status_code == 404:
         raise ConfigurationError(f"Command-line login is not enabled on {base_url}.")
-    return _parse_response(AuthConfig, response, url, context={"deployment": base_url})
+    return _parse_response(AuthConfig, response, url)
 
 
 def discover(http: httpx2.Client, issuer: str) -> ProviderMetadata:
@@ -172,17 +172,11 @@ def _send(
         raise NoResponseError(f"Could not reach {host_name(url)}: {exc}") from exc
 
 
-def _parse_response(
-    model: type[_Model],
-    response: httpx2.Response,
-    url: str,
-    *,
-    context: dict[str, str] | None = None,
-) -> _Model:
+def _parse_response(model: type[_Model], response: httpx2.Response, url: str) -> _Model:
     if not response.is_success:
         raise APIError(f"{url} answered HTTP {response.status_code}", response.status_code)
     try:
-        return model.model_validate_json(response.content, context=context)
+        return model.model_validate_json(response.content, context={"url": url})
     except PydanticValidationError as exc:
         errors = exc.errors(include_url=False, include_input=False)
         problems = "; ".join(

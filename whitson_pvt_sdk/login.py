@@ -116,19 +116,23 @@ class DeviceCode(BaseModel):
     expires_in: int
     expires_at: AwareDatetime
 
+    @property
+    def link(self) -> str:
+        return self.verification_uri_complete or self.verification_uri
+
+    @property
+    def expiry(self) -> str:
+        minutes = math.ceil(self.expires_in / 60)
+        return (
+            f"The code expires in {minutes} minute{'s' if minutes != 1 else ''}, "
+            f"at {self.expires_at:%H:%M} UTC."
+        )
+
     @computed_field
     @property
     def message(self) -> str:
-        minutes = math.ceil(self.expires_in / 60)
-        action = (
-            f"Open {self.verification_uri_complete} and confirm the code"
-            if self.verification_uri_complete
-            else f"Open {self.verification_uri} and enter the code"
-        )
-        return (
-            f"{action} {self.user_code} to log in. The code expires in {minutes} "
-            f"minute{'s' if minutes != 1 else ''}, at {self.expires_at:%H:%M} UTC."
-        )
+        action = "confirm" if self.verification_uri_complete else "enter"
+        return f"Open {self.link} and {action} the code {self.user_code} to log in. {self.expiry}"
 
 
 Notice = str | DeviceCode

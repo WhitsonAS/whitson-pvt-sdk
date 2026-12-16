@@ -4,7 +4,6 @@ import sys
 import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from functools import partial
 
 from pydantic import BaseModel, ConfigDict
 
@@ -32,16 +31,15 @@ BrowserOffer = OpenOnEnter | NoOffer
 
 @contextmanager
 def offering(
-    offer: BrowserOffer, show: Callable[[str], None]
+    offer: BrowserOffer, then: Callable[[], None]
 ) -> Iterator[Callable[[DeviceCode], None]]:
     stop = threading.Event()
     watchers: list[threading.Thread] = []
-    spin = partial(show, "Waiting for the code to be confirmed")
 
     def offer_link(code: DeviceCode) -> None:
         match offer:
             case NoOffer():
-                spin()
+                then()
             case OpenOnEnter(open_browser=open_browser):
                 note(
                     styled(
@@ -50,13 +48,19 @@ def offering(
                     )
                 )
                 note("")
-                link = code.verification_uri_complete or code.verification_uri
-                watcher = threading.Thread(
-                    target=_open_on_enter,
-                    args=(link, open_browser, stop, spin),
-                    name="wpvt-enter",
-                    daemon=True,
-                )
+
+                def open_on_enter() -> None:
+                    if not _enter_pressed(stop):
+                        return
+                    match open_browser(code.link):
+                        case BrowserOpened():
+                            pass
+                        case NoBrowser(reason=reason):
+                            note(styled(f"{reason}; open the link on any device.", "warning"))
+                    if not stop.is_set():
+                        then()
+
+                watcher = threading.Thread(target=open_on_enter, name="wpvt-enter", daemon=True)
                 watcher.start()
                 watchers.append(watcher)
 
@@ -66,23 +70,6 @@ def offering(
         stop.set()
         for watcher in watchers:
             watcher.join()
-
-
-def _open_on_enter(
-    link: str,
-    open_browser: Callable[[str], BrowserOpened | NoBrowser],
-    stop: threading.Event,
-    spin: Callable[[], None],
-) -> None:
-    if not _enter_pressed(stop):
-        return
-    match open_browser(link):
-        case BrowserOpened():
-            pass
-        case NoBrowser(reason=reason):
-            note(styled(f"{reason}; open the link on any device.", "warning"))
-    if not stop.is_set():
-        spin()
 
 
 def _enter_pressed(stop: threading.Event) -> bool:
