@@ -225,7 +225,15 @@ def sample_json(pressure_unit):
     }
 
 
-def assert_sample_reads_released_units(sample, pressure_unit):
+@pytest.mark.parametrize("pressure_unit", ["Paa", "Pag"])
+def test_get_sample_reads_pascal_pressure_units_and_barrels_per_stock_tank_barrel(
+    transport, httpx_mock, pressure_unit
+):
+    httpx_mock.add_response(url=f"{BASE_URL}/samples/1", json=sample_json(pressure_unit))
+
+    sample = Samples(transport).get(1)
+
+    assert isinstance(sample, GetSampleModel)
     assert {name: getattr(sample, name) for name in SAMPLE_PRESSURE_UNIT_FIELDS} == dict.fromkeys(
         SAMPLE_PRESSURE_UNIT_FIELDS, pressure_unit
     )
@@ -256,18 +264,6 @@ def assert_sample_reads_released_units(sample, pressure_unit):
         contact.stages[0].pressure_unit,
     ] == [pressure_unit] * 14
     assert contact.fvf_gas_unit == "bbl/STB"
-
-
-@pytest.mark.parametrize("pressure_unit", ["Paa", "Pag"])
-def test_get_sample_reads_pascal_pressure_units_and_barrels_per_stock_tank_barrel(
-    transport, httpx_mock, pressure_unit
-):
-    httpx_mock.add_response(url=f"{BASE_URL}/samples/1", json=sample_json(pressure_unit))
-
-    sample = Samples(transport).get(1)
-
-    assert isinstance(sample, GetSampleModel)
-    assert_sample_reads_released_units(sample, pressure_unit)
 
 
 def test_read_experiments_can_be_sent_back_in_an_update(transport, httpx_mock):

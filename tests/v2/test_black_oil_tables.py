@@ -6,28 +6,24 @@ from whitson_pvt_sdk.v2.resources import BlackOilTables
 BASE_URL = "https://dev.pvt.whitson.com/external/v2"
 
 
-def composition_json(composition_id):
-    return {
-        "id": composition_id,
-        "sample_id": 456,
-        "components": [
-            {
-                "id": 1,
-                "molar_composition_id": composition_id,
-                "component_name": "C1",
-                "molar_amount": 1.0,
-            }
-        ],
-    }
-
-
 @pytest.mark.parametrize("pressure_unit", ["Paa", "Pag"])
 def test_get_black_oil_table_reads_pascal_pressure_units(transport, httpx_mock, pressure_unit):
     httpx_mock.add_response(
         url=f"{BASE_URL}/black-oil-tables/9",
         json={
             "id": 9,
-            "feed_composition": composition_json(1),
+            "feed_composition": {
+                "id": 1,
+                "sample_id": 456,
+                "components": [
+                    {
+                        "id": 1,
+                        "molar_composition_id": 1,
+                        "component_name": "C1",
+                        "molar_amount": 1.0,
+                    }
+                ],
+            },
             "injection_composition": None,
             "pressure_unit": pressure_unit,
             "reservoir_pressure_unit": pressure_unit,
