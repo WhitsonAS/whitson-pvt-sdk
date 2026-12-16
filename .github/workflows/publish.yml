@@ -48,7 +48,11 @@ jobs:
 
       - name: Validate release request
         run: |
-          test "${GITHUB_REF}" = "refs/heads/main"
+          case "${GITHUB_REF}:${VERSION}" in
+            refs/heads/main:* | refs/heads/1.x:1.*) ;;
+            refs/heads/1.x:*) echo "1.x releases only 1.* versions" >&2; exit 1 ;;
+            *) echo "Release from main or 1.x" >&2; exit 1 ;;
+          esac
           case "${VERSION}" in
             v*) echo "Use version without a leading v" >&2; exit 1 ;;
           esac
@@ -71,7 +75,7 @@ jobs:
             echo "Version files already match v${VERSION}"
           else
             git commit -m "release: prepare v${VERSION}"
-            git push origin HEAD:main
+            git push origin "HEAD:${GITHUB_REF_NAME}"
           fi
 
       - name: Create GitHub release
