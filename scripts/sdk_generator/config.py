@@ -55,6 +55,13 @@ OVERRIDES: dict[tuple[str, str, str], EndpointOverride] = {
     ("*", "post", "/wells"): EndpointOverride(
         model_dump_expr='data.model_dump(exclude={"samples"}, exclude_unset=True)',
     ),
+    # The API answers with only the id when the credential lacks the read scope; the
+    # legacy client credentials 1.x sends have every scope, so it gets the full model.
+    ("v2", "put", "/regions/{region_id}"): EndpointOverride(response_model="GetRegionModel"),
+    ("v2", "put", "/wells/{well_id}"): EndpointOverride(response_model="GetWellModel"),
+    ("v2", "put", "/wells/bulk"): EndpointOverride(response_model="WellsListModel"),
+    ("v2", "put", "/samples/{sample_id}"): EndpointOverride(response_model="GetSampleModel"),
+    ("v2", "put", "/samples/bulk"): EndpointOverride(response_model="GetSampleListModel"),
 }
 
 RESOURCE_CLASS_NAMES = {

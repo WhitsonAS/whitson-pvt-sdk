@@ -680,6 +680,65 @@ def test_parse_endpoints_rejects_missing_response_schema():
         parse_endpoints("v2", spec)
 
 
+def updated_region_spec() -> dict:
+    return {
+        "paths": {
+            "/regions/{region_id}": {
+                "put": {
+                    "operationId": "update_region",
+                    "tags": ["regions"],
+                    "parameters": [
+                        {
+                            "name": "region_id",
+                            "in": "path",
+                            "required": True,
+                            "schema": {"type": "integer"},
+                        }
+                    ],
+                    "responses": {
+                        "200": {
+                            "content": {
+                                "application/json": {
+                                    "schema": {"$ref": "#/components/schemas/UpdatedRegionModel"}
+                                }
+                            }
+                        }
+                    },
+                }
+            }
+        },
+        "components": {
+            "schemas": {
+                "UpdatedRegionModel": {
+                    "anyOf": [
+                        {"$ref": "#/components/schemas/RegionIdModel"},
+                        {"$ref": "#/components/schemas/GetRegionModel"},
+                    ]
+                },
+                "RegionIdModel": {"type": "object", "properties": {"id": {"type": "integer"}}},
+                "GetRegionModel": {"type": "object", "properties": {"id": {"type": "integer"}}},
+            }
+        },
+    }
+
+
+def test_parse_endpoints_rejects_union_response_without_override():
+    spec = updated_region_spec()
+    spec["paths"]["/widgets/{region_id}"] = spec["paths"].pop("/regions/{region_id}")
+
+    with pytest.raises(
+        SystemExit, match="PUT /widgets/{region_id} is the union UpdatedRegionModel"
+    ):
+        parse_endpoints("v2", spec)
+
+
+def test_parse_endpoints_returns_full_model_of_update_answered_by_union():
+    [endpoint] = parse_endpoints("v2", updated_region_spec())
+
+    assert endpoint.public_method_name == "update"
+    assert endpoint.response_model == "GetRegionModel"
+
+
 def test_parse_endpoints_allows_bytes_override_without_response_schema():
     spec = {
         "paths": {

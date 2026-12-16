@@ -105,7 +105,7 @@ def parse_endpoints(version: str, spec: dict[str, Any]) -> list[Endpoint]:
             )
             if endpoint.resource in EXCLUDED_RESOURCES:
                 continue
-            _validate_endpoint(endpoint)
+            _validate_endpoint(endpoint, schemas)
             endpoints.append(endpoint)
     return endpoints
 
@@ -230,13 +230,19 @@ def apply_override(endpoint: Endpoint) -> Endpoint:
     return Endpoint.model_validate(data)
 
 
-def _validate_endpoint(endpoint: Endpoint) -> None:
+def _validate_endpoint(endpoint: Endpoint, schemas: JsonObject) -> None:
     if endpoint.return_kind in {"tuple_bytes_filename", "none"}:
         return
     if endpoint.response_model is None:
         raise SystemExit(
             f"No response schema for {endpoint.http_method.upper()} {endpoint.path}; "
             "SDK endpoints require response schemas or an explicit generator override"
+        )
+    if {"anyOf", "oneOf"} & schemas.get(endpoint.response_model, {}).keys():
+        raise SystemExit(
+            f"Response of {endpoint.http_method.upper()} {endpoint.path} is the union "
+            f"{endpoint.response_model}; SDK endpoints validate with model_validate, "
+            "so pick the member to return with an explicit generator override"
         )
 
 
