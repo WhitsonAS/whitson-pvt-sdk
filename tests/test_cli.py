@@ -499,7 +499,7 @@ def test_login_requests_the_chosen_scopes_and_offline_access(
     assert result.exit_code == 0, result.stderr
     assert form(httpx2_mock.get_requests(url=DEVICE_ENDPOINT)[0])["scope"] == requested
     assert "Not granted" not in result.stdout
-    assert list(active_login(store, base_url).scopes) == granted
+    assert active_login(store, base_url).refresh_token.get_secret_value() == "stored-refresh"
 
 
 @pytest.mark.parametrize(
@@ -536,7 +536,9 @@ NARROWED = "regions:read samples:read calculations:run offline_access"
 NOT_GRANTED = " (not allowed during sign-in, or not allowed by your role)."
 WRITE_HINT = (
     "To get write access, run `wpvt auth login` again and allow it on the page that opens after "
-    "you sign in, where you choose what wpvt can do; it is offered only when your role allows it."
+    "you sign in, where you choose what wpvt can do; it is offered only when your role allows it. "
+    "If no such page opened, this deployment does not offer write access to wpvt; ask its "
+    "administrator."
 )
 
 
@@ -634,6 +636,45 @@ def test_login_reports_the_granted_access_and_what_was_not_granted(
     _no_secrets(result)
 
 
+UNUSUAL_SCOPES = ["regions:read", "feedback:write", "reports:export", ":read", "admin"]
+
+
+@pytest.mark.parametrize(
+    ("allowed", "lines"),
+    [
+        (
+            UNUSUAL_SCOPES,
+            [
+                "Granted access:",
+                "  Read       regions",
+                "  Feedback   feedback",
+                "  Other      reports:export, :read, admin",
+            ],
+        ),
+        (
+            ["regions:read", "reports:export", ":read", "admin"],
+            [
+                "Granted access:",
+                "  Read       regions",
+                "  Other      reports:export, :read, admin",
+                f"Not granted: feedback:write{NOT_GRANTED}",
+            ],
+        ),
+    ],
+    ids=["feedback-granted", "feedback-not-granted"],
+)
+def test_login_groups_feedback_apart_from_writes_and_other_scopes_by_full_name(
+    base_url, httpx2_mock, monkeypatch, allowed, lines
+):
+    _device_login_server(base_url, httpx2_mock, monkeypatch, UNUSUAL_SCOPES)
+    httpx2_mock.add_response(url=f"{base_url}/external/v2/me", json={**ME, "scopes": allowed})
+
+    result = runner.invoke(app, ["auth", "login", "--url", base_url, "--device"])
+
+    assert result.exit_code == 0, result.stderr
+    assert result.stdout.splitlines()[1:] == lines
+
+
 @pytest.mark.parametrize("json_output", [False, True], ids=["text", "json"])
 def test_status_after_a_login_without_data_writes_shows_only_the_granted_access(
     base_url, httpx2_mock, monkeypatch, store, json_output
@@ -649,7 +690,6 @@ def test_status_after_a_login_without_data_writes_shows_only_the_granted_access(
     result = runner.invoke(app, ["auth", "status", *output])
 
     assert result.exit_code == 0, result.stderr
-    assert active_login(store, base_url).scopes == tuple(granted)
     if json_output:
         assert json.loads(result.stdout)["identity"]["scopes"] == granted
     else:
@@ -775,11 +815,7 @@ def test_browser_login_at_a_terminal_signs_in_at_once_with_every_scope(
     else:
         assert result.exit_code == 0, result.stderr
         assert f"Not granted: regions:write{NOT_GRANTED}" in result.stdout.splitlines()
-        assert active_login(store, base_url).scopes == (
-            "regions:read",
-            "samples:read",
-            "calculations:run",
-        )
+        assert store.default_url() == base_url
     _no_secrets(result)
 
 

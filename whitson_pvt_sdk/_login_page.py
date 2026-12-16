@@ -2,9 +2,11 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
-Outcome = Literal["logged_in", "login_failed", "link_used", "other_login", "not_found"]
+Outcome = Literal[
+    "logged_in", "login_cancelled", "login_failed", "link_used", "other_login", "not_found"
+]
 
-CONTENT_SECURITY_POLICY = "default-src 'none'; style-src 'unsafe-inline'"
+_CONTENT_SECURITY_POLICY = "default-src 'none'; style-src 'unsafe-inline'"
 
 
 class Page(BaseModel):
@@ -12,6 +14,7 @@ class Page(BaseModel):
 
     status: int
     body: bytes
+    content_security_policy: str = _CONTENT_SECURITY_POLICY
 
 
 class _Text(BaseModel):
@@ -28,6 +31,12 @@ _TEXTS: dict[Outcome, _Text] = {
         heading="Logged in",
         line="You are logged in to whitsonPVT. You can close this window and return to the "
         "terminal.",
+    ),
+    "login_cancelled": _Text(
+        status=400,
+        heading="Login cancelled",
+        line="The whitsonPVT login was cancelled or denied, and nothing was stored. Return to the "
+        "terminal for details.",
     ),
     "login_failed": _Text(
         status=400,

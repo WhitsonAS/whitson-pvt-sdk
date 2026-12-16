@@ -344,7 +344,8 @@ def _granted(report: LoginReport) -> str:
         lines.append(
             "To get write access, run `wpvt auth login` again and allow it on the page that "
             "opens after you sign in, where you choose what wpvt can do; it is offered only when "
-            "your role allows it."
+            "your role allows it. If no such page opened, this deployment does not offer write "
+            "access to wpvt; ask its administrator."
         )
     return "".join(f"\n{line}" for line in lines)
 
@@ -355,6 +356,8 @@ _Group = Literal["Read", "Calculate", "Feedback", "Write", "Other"]
 def _kind(scope: str) -> tuple[_Group, str]:
     resource, _, action = scope.partition(":")
     match (resource, action):
+        case ("", _):
+            return "Other", scope
         case ("feedback", "write"):
             return "Feedback", resource
         case (_, "read"):

@@ -17,7 +17,7 @@ from urllib.parse import parse_qs, urlsplit
 import httpx2
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, SecretStr, computed_field
 
-from whitson_pvt_sdk._login_page import CONTENT_SECURITY_POLICY, Outcome, login_page
+from whitson_pvt_sdk._login_page import Outcome, login_page
 from whitson_pvt_sdk._oauth import (
     AuthConfig,
     DeviceAuthorization,
@@ -95,7 +95,7 @@ class BrowserLogin(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     open_browser: Callable[[str], BrowserOpened | NoBrowser]
-    timeout: float = Field(default=300.0, gt=0)
+    timeout: float = Field(default=900.0, gt=0)
     start_timeout: float = Field(default=60.0, gt=0)
 
 
@@ -221,13 +221,11 @@ def login(
                 f"{config.issuer} returned no refresh token; the login cannot be kept. "
                 "Ask the deployment's administrator to allow offline access for the CLI."
             )
-        granted = token.granted(requested)
         stored = StoredLogin(
             base_url=url,
             issuer=config.issuer,
             client_id=config.client_id,
             audience=config.audience,
-            scopes=granted,
             token_endpoint=provider.token_endpoint,
             access_token=token.access_token,
             refresh_token=token.refresh_token,
@@ -239,7 +237,7 @@ def login(
                     url=url,
                     credential=ApiToken(token=token.access_token),
                     requested=requested,
-                    granted=granted,
+                    granted=token.granted(requested),
                 )
             )
         except Exception:
@@ -537,6 +535,9 @@ class _CallbackHandler(BaseHTTPRequestHandler):
             case SecretStr() as code:
                 self.server.phase = _CodeReceived(code=code)
                 self._page("logged_in")
+            case OAuthError(error="access_denied") as error:
+                self.server.phase = _AuthorizationRefused(error=error)
+                self._page("login_cancelled")
             case OAuthError() as error:
                 self.server.phase = _AuthorizationRefused(error=error)
                 self._page("login_failed")
@@ -550,7 +551,7 @@ class _CallbackHandler(BaseHTTPRequestHandler):
         page = login_page(outcome)
         self._start(page.status, length=len(page.body))
         self.send_header("Content-Type", "text/html; charset=utf-8")
-        self.send_header("Content-Security-Policy", CONTENT_SECURITY_POLICY)
+        self.send_header("Content-Security-Policy", page.content_security_policy)
         self.end_headers()
         self.wfile.write(page.body)
 

@@ -95,7 +95,6 @@ class _Profile(BaseModel):
     issuer: str
     client_id: str
     audience: str
-    scopes: tuple[str, ...]
     token_endpoint: str
     expires_at: AwareDatetime
     secrets: Annotated[_FileSecrets | _KeyringSecrets, Field(discriminator="storage")]

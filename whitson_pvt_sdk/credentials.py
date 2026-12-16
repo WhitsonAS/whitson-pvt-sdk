@@ -70,7 +70,6 @@ class StoredLogin(BaseModel):
     issuer: str
     client_id: str
     audience: str
-    scopes: tuple[str, ...]
     token_endpoint: str
     access_token: _NonBlankSecret
     refresh_token: _NonBlankSecret

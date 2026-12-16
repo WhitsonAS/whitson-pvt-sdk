@@ -1,3 +1,4 @@
+import json
 import os
 import stat
 import threading
@@ -55,6 +56,17 @@ def test_credentials_file_is_private_to_the_user(base_url, store, store_login):
 
     assert stat.S_IMODE(store.path.stat().st_mode) == 0o600
     assert stat.S_IMODE(store.path.parent.stat().st_mode) == 0o700
+
+
+def test_a_login_stored_with_its_scopes_by_an_earlier_version_still_loads(
+    base_url, store, store_login
+):
+    stored = store_login(base_url, access="stored-access", refresh="stored-refresh")
+    document = json.loads(store.path.read_text())
+    document["profiles"][base_url]["scopes"] = ["regions:read", "regions:write"]
+    store.path.write_text(json.dumps(document))
+
+    assert active_login(store, base_url) == stored
 
 
 @pytest.mark.parametrize("mode", [0o640, 0o604], ids=["group", "world"])

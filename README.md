@@ -313,7 +313,7 @@ Granted access:
   Calculate  calculations
   Feedback   feedback
 Not granted: regions:write, wells:write, samples:write, imports:write (not allowed during sign-in, or not allowed by your role).
-To get write access, run `wpvt auth login` again and allow it on the page that opens after you sign in, where you choose what wpvt can do; it is offered only when your role allows it.
+To get write access, run `wpvt auth login` again and allow it on the page that opens after you sign in, where you choose what wpvt can do; it is offered only when your role allows it. If no such page opened, this deployment does not offer write access to wpvt; ask its administrator.
 
 $ wpvt auth status
 Deployment: https://example.pvt.whitson.com
@@ -373,15 +373,17 @@ Logged out of https://example.pvt.whitson.com; the refresh token was revoked.
   you confirm the code. The login then prints the granted access grouped as read, calculate,
   feedback and write, and names any requested scope that was not granted, with the reason
   "not allowed during sign-in, or not allowed by your role" (wpvt cannot tell which); when
-  write access is among them, it says to log in again and allow it on that page (`granted` and
-  `not_granted` with `--json`). A deployment that cannot show the page grants no write access,
-  and the login reports that the same way. Cancelling on the page denies the login: the
+  write access is among them, it says to log in again and allow it on that page, and that if
+  no such page opened, the deployment does not offer write access to wpvt and its
+  administrator is the one to ask (`granted` and `not_granted` with `--json`). A deployment
+  that cannot show the page grants no write access; wpvt cannot tell that apart from write
+  access left off on the page, so it prints the same lines. Cancelling on the page denies the login: the
   command fails (exit 3) with the reason the login server gives, such as "The login was denied:
   You cancelled the sign-in. Nothing was stored.", and the previous login stays. A login not
   finished in time, also when the page was left open or never appeared, fails the same way
-  and stores nothing: the browser login waits 300 s after the browser reached the listener, a
-  code lasts until it expires. The login stores the scopes granted; renewing it sends no
-  scope, so it keeps exactly that grant. To change it, log in again.
+  and stores nothing: the browser login waits up to 900 s from opening the browser, a code
+  until it expires (the login server's `expires_in`). Renewing the login sends no `scope`, so
+  wpvt never asks for more than the sign-in granted; to change the access, log in again.
 - `wpvt auth status [--url URL]` shows the deployment, the credential in use and where it
   came from (`WHITSON_PVT_TOKEN` or the stored login), and the identity, role and access the
   API reports for that credential, grouped as in the login (for a stored login, what was
@@ -644,7 +646,7 @@ Logins are profiles keyed by deployment URL, one of them the default. The file i
 Linux and macOS, and in `%APPDATA%\whitson-pvt\` on Windows. When the `keyring` package is
 installed and has a usable backend (macOS Keychain, Windows Credential Manager, Secret Service),
 the access and refresh tokens are kept in the OS keyring under the service `whitson-pvt`, and the
-file keeps only the non-secret facts: URL, issuer, client id, audience, scopes, expiry, whether
+file keeps only the non-secret facts: URL, issuer, client id, audience, expiry, whether
 the login is still valid, and the default. Without a usable keyring, or when the keyring refuses
 a write, the tokens are kept in the file. To keep tokens out of the keyring, set
 `PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring`.

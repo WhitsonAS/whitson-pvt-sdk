@@ -168,7 +168,6 @@ def make_login(
         issuer=ISSUER,
         client_id=client_id,
         audience=audience,
-        scopes=("read:data",),
         token_endpoint=token_endpoint,
         access_token=SecretStr(access),
         refresh_token=SecretStr(refresh),

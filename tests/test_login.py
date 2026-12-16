@@ -198,24 +198,29 @@ def test_browser_callback_with_another_state_is_rejected(base_url, httpx2_mock, 
     )
 
 
+HOSTILE = "<b>x</b><script>alert(1)</script>"
+CANCELLED_PAGE = (400, "Login cancelled")
+
+
 @pytest.mark.parametrize(
-    ("error", "denied"),
+    ("error", "page"),
     [
-        ({"error": "access_denied", "error_description": "You cancelled the sign-in."}, True),
-        ({"error": "access_denied"}, True),
-        ({"error": "server_error", "error_description": "Try later"}, False),
+        ({"error": "access_denied", "error_description": HOSTILE}, CANCELLED_PAGE),
+        ({"error": "access_denied"}, CANCELLED_PAGE),
+        ({"error": "server_error", "error_description": HOSTILE}, (400, "Login failed")),
     ],
     ids=["cancelled", "denied-without-reason", "other-error"],
 )
 @pytest.mark.usefixtures("authorization_server")
 def test_a_browser_login_refused_after_sign_in_stores_nothing(
-    base_url, httpx2_mock, store, store_login, error, denied
+    base_url, httpx2_mock, store, store_login, error, page
 ):
     previous = store_login(base_url, access="old-access", refresh="old-refresh")
-    responses, visits = [], []
+    responses, visits, sent = [], [], []
 
     def sign_in(authorize: str) -> list[str]:
         query = query_params(authorize)
+        sent.extend([*error.values(), query["state"]])
         params = urlencode({**error, "state": query["state"]})
         return [f"{query['redirect_uri']}?{params}"]
 
@@ -231,12 +236,14 @@ def test_a_browser_login_refused_after_sign_in_stores_nothing(
         outcome = refusal
     visits.pop().join()
 
-    if denied:
+    if page == CANCELLED_PAGE:
         assert outcome == LoginDenied(reason=error.get("error_description"))
     else:
         assert isinstance(outcome, LoginError)
-        assert outcome.message == "The login was refused: server_error: Try later."
-    assert [response.outcome for response in responses] == [STARTED, (400, "Login failed")]
+        assert outcome.message == f"The login was refused: server_error: {HOSTILE}."
+    assert [response.outcome for response in responses] == [STARTED, page]
+    assert not any(value in responses[1].body for value in sent)
+    assert "<script" not in responses[1].body
     assert httpx2_mock.get_requests(url=TOKEN_ENDPOINT) == []
     assert active_login(store, base_url) == previous
 
